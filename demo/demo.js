@@ -1553,7 +1553,7 @@ async function playSource(source, probeResult, generation, startTimeSeconds = 0,
             if (track && track.trackId !== selectedAudio) selectAudioTrack(track);
             return;
           }
-          if (!track || track.trackId === selectedVideo) return;
+          if (!track) return;
           selectedVideo = track.trackId;
           selectedVideoTrack = track;
           selectedVideoPacketId = track.packetId;

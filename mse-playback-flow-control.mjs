@@ -73,7 +73,26 @@ export function createMsePlaybackFlowControl({
           commonCommittedRanges(queues, currentRequiredTracks),
           entryTimeSeconds, AAC_BOUNDARY_TOLERANCE_SECONDS)
         : null);
-    if (!committedBoundary) return null;
+    if (!committedBoundary) {
+      // With reordered HEVC, the browser can present across the boundary
+      // between two committed fragments. Require both sides in the same
+      // continuous video buffer, and independently require exact AAC coverage.
+      const audio = queues.get('audio');
+      const buffered = coveringRange(queues, entryTimeSeconds, 0, currentRequiredTracks);
+      // The target can also fall just past the last coded AAC frame. Accept
+      // that trailing edge only if the browser has continuous A/V at target.
+      if (buffered && videoExact && currentRequiredTracks.length === 2 &&
+          audio?.committedRanges?.().some(range => range.end > buffered.start &&
+            range.end <= entryTimeSeconds &&
+            entryTimeSeconds - range.end <= AAC_BOUNDARY_TOLERANCE_SECONDS)) return buffered;
+      const picture = coveringBufferedRange(video?.bufferedRanges?.() ?? [], entryTimeSeconds, 0);
+      const coded = video?.committedRanges?.() ?? [];
+      if (buffered && picture && currentRequiredTracks.length === 2 &&
+          coveringBufferedRange(audio?.committedRanges?.() ?? [], entryTimeSeconds, 0) &&
+          coded.some(r => r.end > picture.start && r.end <= entryTimeSeconds) &&
+          coded.some(r => r.start >= entryTimeSeconds && r.start < picture.end)) return buffered;
+      return null;
+    }
     const buffered = commonBufferedRanges(queues, currentRequiredTracks).find(range =>
       range.start <= entryTimeSeconds + (committed ? browserBoundaryToleranceSeconds
         : AAC_BOUNDARY_TOLERANCE_SECONDS) &&

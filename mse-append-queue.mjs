@@ -228,7 +228,8 @@ export class MseAppendQueue {
   }
 
   pump() {
-    if (this.error || this.state !== 'running' || this.sourceBuffer.updating) return;
+    if (this.error || this.state !== 'running' || this.currentOperation ||
+        this.sourceBuffer.updating) return;
     const mediaFailure = this.getMediaError(this.mediaElement);
     if (mediaFailure) {
       this.fail(new Error(mediaFailure));

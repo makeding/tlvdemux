@@ -141,6 +141,7 @@ export function createMseRecordedSeekSession({
   const plannedRaps = new Map();
   const futureRaps = new Map();
   const plannedVideoThrough = new Map();
+  const plannedVideoBreaks = new Map();
   const plannedAudioRanges = new Map();
   const planningAnchorSeries = new Map();
   const damageEpisodes = [];
@@ -243,6 +244,11 @@ export function createMseRecordedSeekSession({
     const unitInputOffset = unit.inputOffset ?? unit.restartOffset;
     if (phase === 'backward-plan' && track.kind === 'video' && unit.codec === 'hevc') {
       const key = `${planningWindow}:${unit.trackId}`;
+      if (unit.discontinuity) {
+        const breaks = plannedVideoBreaks.get(key) ?? [];
+        breaks.push(ptsUs);
+        plannedVideoBreaks.set(key, breaks);
+      }
       const previous = plannedVideoThrough.get(key);
       const decodeUs = decodeTimestampUs(unit);
       if (decodeUs !== null && (previous === undefined || decodeUs > previous)) {
@@ -359,6 +365,8 @@ export function createMseRecordedSeekSession({
     const observedThrough = plannedVideoThrough.get(
       `${rap.planningWindow}:${rap.trackId}`);
     if (observedThrough === undefined || observedThrough < stableThroughUs) return false;
+    if (plannedVideoBreaks.get(`${rap.planningWindow}:${rap.trackId}`)?.some(
+      time => time > rap.ptsUs && time <= stableThroughUs)) return false;
     if (requiredTracks.includes('audio')) {
       const video = tracks.get(rap.trackId);
       const levels = new Set((video?.assetGroups ?? [])
@@ -566,8 +574,7 @@ export function createMseRecordedSeekSession({
     }
     const maximumCandidate = source.size > chunkSize ? source.size - chunkSize : 0n;
     const alignCandidate = value => clampBigInt(roundDown(value, chunkSize), 0n, maximumCandidate);
-    const estimatedTwoSecondBytes = bytesForDuration(2_000_000n);
-    const initialDistance = basePlanningLimit - bytesRead + estimatedTwoSecondBytes;
+    const initialDistance = chunkSize;
     // First perform a coarse seek in a conservative pre-target Range. Keeping
     // that observation on the landing side of the target lets the formal
     // RAP-to-target pass reuse it instead of paying for an isolated future
@@ -588,7 +595,7 @@ export function createMseRecordedSeekSession({
         // signalling commonly exposes its timestamp after the actual RAP
         // byte, so starting exactly at the projection can skip the RAP and
         // waste the remaining plan expanding on its later side.
-        const lookbackBytes = bytesForDuration(LONG_GOP_LOOKBACK_US) + 7n * chunkSize;
+        const lookbackBytes = bytesForDuration(2_000_000n) + 2n * chunkSize;
         return alignCandidate(projected > lookbackBytes ? projected - lookbackBytes : 0n);
       }
       const futureRap = closestFutureRap();
@@ -609,6 +616,10 @@ export function createMseRecordedSeekSession({
       if (visited.has(candidate)) break;
       visited.add(candidate);
       planningWindow += 1;
+      // A reposition starts a new parser observation. Its first partial GOP
+      // must not leave an open damage episode on a different probe window.
+      damageEpisodes.length = 0;
+      plannedRaps.clear();
       await demuxer.reposition(candidate, true);
       // Arm native damage observation for this invisible probe as well as the
       // formal landing.  A candidate RAP whose next GOP crosses source damage
@@ -653,8 +664,10 @@ export function createMseRecordedSeekSession({
         // A local refinement within a few chunks is less valuable than
         // continuing the parser's current contiguous Range: the RAP may be in
         // bytes already supplied but not exposed until the following chunk.
-        const refinementNeedsReposition = refinementDistance > 4n * chunkSize;
-        if (!windowHasPreTargetRap && windowHasTimedEvidence && refinedOutsideWindow &&
+        const refinementNeedsReposition = refinementDistance > 4n * chunkSize ||
+          (refined !== null && refined < candidate && closestFutureRap() !== null &&
+            !windowHasPreTargetRap);
+        if ((!windowHasPreTargetRap || (refined !== null && refined >= offset)) && windowHasTimedEvidence && refinedOutsideWindow &&
             refinementNeedsReposition &&
             !visited.has(refined)) {
           nextCandidate = refined;
