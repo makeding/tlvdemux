@@ -359,6 +359,10 @@ void WasmMseRemuxer::setTimestampOffset(const std::int64_t timestamp_offset_us) 
     impl_->remuxer().setTimestampOffset(timestamp_offset_us);
 }
 
+void WasmMseRemuxer::setRecordedPlayback(const bool recorded) {
+    impl_->remuxer().setRecordedPlayback(recorded);
+}
+
 void WasmMseRemuxer::setRecordedSeekConcealmentTarget(
     const std::optional<std::int64_t> presentation_time_us) {
     impl_->remuxer().setRecordedSeekConcealmentTarget(presentation_time_us);

@@ -340,6 +340,7 @@ public:
     }
 
     void startIndex(const bool growing) {
+        if (mse_enabled_) mse_remuxer_.setRecordedPlayback(!growing);
         recording_index_.begin(growing);
         video_recording_indexes_.clear();
         index_duration_us_.reset();
@@ -387,11 +388,19 @@ public:
             aribtlv::Timestamp{duration_us, 1000000},
             aribtlv::DurationStatus::Provisional,
         };
-        if (!recording_index_.updateDuration(duration)) return false;
+        const auto seed_duration = [&duration](aribtlv::RecordingIndex& index) {
+            const auto known = index.duration();
+            // Sparse seeks may already have discovered a later track end.
+            // The cached recording estimate is a lower bound, not a shrink.
+            if (known.status != aribtlv::DurationStatus::Unknown &&
+                known.value.value >= duration.value.value) return true;
+            return index.updateDuration(duration);
+        };
+        if (!seed_duration(recording_index_)) return false;
         index_duration_us_ = duration_us;
         for (auto& [track_id, index] : video_recording_indexes_) {
             (void)track_id;
-            if (!index.updateDuration(duration)) return false;
+            if (!seed_duration(index)) return false;
         }
         return true;
     }

@@ -550,6 +550,10 @@ void tlvdemux::MseRemuxer::setTimestampOffset(
     impl_->synchronize_timestamp_offsets();
 }
 
+void tlvdemux::MseRemuxer::setRecordedPlayback(const bool recorded) {
+    impl_->video.set_recorded_playback(recorded);
+}
+
 void tlvdemux::MseRemuxer::setRecordedSeekConcealmentTarget(
     const std::optional<std::int64_t> presentation_time_us) {
     impl_->video.set_recorded_seek_concealment_target(presentation_time_us);

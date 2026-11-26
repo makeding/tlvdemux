@@ -620,7 +620,7 @@ export function createMseRecordedPlaybackController({
         onProgress(snapshot('source-read'));
       }
       if (!isCurrent(selectedGeneration)) return null;
-      return finalization(selectedGeneration);
+      return await finalization(selectedGeneration);
     } catch (error) {
       if (error?.name === 'AbortError' || !isCurrent(selectedGeneration)) return null;
       transition('failed', error?.message ?? String(error));
@@ -640,6 +640,14 @@ export function createMseRecordedPlaybackController({
       entryTimeSeconds = target;
       entryToleranceSeconds = seeking ? 0.000002 : 0.05;
       wake(seeking ? 'seek-generation' : 'start-generation');
+      if (seeking && state === 'finalizing') {
+        // EOF may be waiting for appends held behind the forward watermark.
+        // The new seek can move the clock outside the old A/V intersection,
+        // so those appends can never drain by playing the old generation.
+        const endingQueues = [...queues.values()].filter(queue => queue.quiesce);
+        await Promise.all(endingQueues.map(queue => queue.quiesce()));
+        for (const queue of endingQueues) queue.resume();
+      }
       await previousFeed;
       ensureCurrent(selectedGeneration);
       await syncRecoveryGeneration(selectedGeneration);
@@ -653,7 +661,9 @@ export function createMseRecordedPlaybackController({
     }).catch(error => {
       if (error?.name === 'AbortError') throw error;
       transition('failed', error?.message ?? String(error));
-      completion?.reject(error);
+      // An unplayable seek stops this generation, not the recording. Keep
+      // the source and its index attached for the next user-selected time.
+      if (!seeking || error?.code !== 'MSE_SEEK_NO_COMMON_AV') completion?.reject(error);
       throw error;
     });
     return pending;

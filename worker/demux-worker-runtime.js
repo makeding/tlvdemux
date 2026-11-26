@@ -37,7 +37,8 @@ function copyBytes(source) {
 }
 
 function transferAccessUnit(objectId, unit) {
-  if (unit.codec === 'hevc' && !unit.randomAccess && !unit.discontinuity) return;
+  // The native callback already filters ordinary playback. During a recorded
+  // seek it includes non-RAP HEVC timing to prove decode-order progress.
   const data = unit.codec === 'ttml' ? copyBytes(unit.data) : new Uint8Array(0);
   const resources = (unit.subtitleResources || []).map(resource => ({
     ...resource,

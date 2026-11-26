@@ -36,6 +36,7 @@ public:
     void suspendAutomaticLayerSwitch(tlvdemux::MseAutomaticLayerPair pair);
     void clearAutomaticLayerSwitch();
     void setTimestampOffset(std::int64_t timestamp_offset_us);
+    void setRecordedPlayback(bool recorded);
     void setRecordedSeekConcealmentTarget(
         std::optional<std::int64_t> presentation_time_us);
     tlvdemux::MseRecordedSeekLandingEvidence recordedSeekLandingEvidence() const;

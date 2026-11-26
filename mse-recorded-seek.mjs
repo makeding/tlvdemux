@@ -355,13 +355,13 @@ export function createMseRecordedSeekSession({
       }
     }
   };
-  const rapHasStablePath = rap => {
+  const rapHasStablePath = (rap, throughTargetOnly = false) => {
     if (!hasVideo() || rap.discoveredDuring === 'bootstrap') return true;
     // The candidate must remain clean through the requested time and the
     // complete following observation window.  Using RAP+window alone can
     // authorize a GOP shortly before a source-damage marker that arrives
     // just after the RAP-relative window but before the target is settled.
-    const stableThroughUs = sourceTargetUs + RECOVERY_STABLE_WINDOW_US;
+    const stableThroughUs = sourceTargetUs + (throughTargetOnly ? 0n : RECOVERY_STABLE_WINDOW_US);
     const observedThrough = plannedVideoThrough.get(
       `${rap.planningWindow}:${rap.trackId}`);
     if (observedThrough === undefined || observedThrough < stableThroughUs) return false;
@@ -385,9 +385,9 @@ export function createMseRecordedSeekSession({
       episode.startUs < stableThroughUs &&
       (episode.endUs === null || episode.endUs > rap.ptsUs));
   };
-  const bestRap = ({allowBootstrap = false} = {}) => [...plannedRaps.values()]
+  const bestRap = ({allowBootstrap = false, throughTargetOnly = false} = {}) => [...plannedRaps.values()]
     .filter(rap => rap.ptsUs <= sourceTargetUs && tracks.has(rap.trackId) &&
-      rapHasStablePath(rap) &&
+      rapHasStablePath(rap, throughTargetOnly) &&
       !damageEpisodes.some(episode => episode.trackId === rap.trackId &&
         rap.ptsUs >= episode.startUs &&
         (episode.endUs === null || rap.ptsUs < episode.endUs)) &&
@@ -595,7 +595,12 @@ export function createMseRecordedSeekSession({
         // signalling commonly exposes its timestamp after the actual RAP
         // byte, so starting exactly at the projection can skip the RAP and
         // waste the remaining plan expanding on its later side.
-        const lookbackBytes = bytesForDuration(2_000_000n) + 2n * chunkSize;
+        const passedWithoutRap = !plannedRaps.size && [...tracks.values()].some(track =>
+          candidateVideoTrack(track) && plannedVideoThrough.get(
+            `${planningWindow}:${track.trackId}`) >= sourceTargetUs);
+        const lookbackBytes = passedWithoutRap
+          ? bytesForDuration(LONG_GOP_LOOKBACK_US) + 7n * chunkSize
+          : bytesForDuration(2_000_000n) + 2n * chunkSize;
         return alignCandidate(projected > lookbackBytes ? projected - lookbackBytes : 0n);
       }
       const futureRap = closestFutureRap();
@@ -637,6 +642,17 @@ export function createMseRecordedSeekSession({
         await push(data, offset);
         offset += BigInt(data.byteLength);
         const chosen = bestRap();
+        // Starting a sparse probe mid-MPU can leave its first signalled RAP
+        // with a truncated restart context. Rediscover that RAP from before
+        // the probe boundary instead of committing the partial GOP to MSE.
+        const precedingProbe = alignCandidate(candidate > chunkSize ? candidate - chunkSize : 0n);
+        if (chosen && candidate > 0n && chosen.restartOffset >= candidate &&
+            chosen.restartOffset < candidate + chunkSize &&
+            plannedVideoBreaks.get(`${planningWindow}:${chosen.trackId}`)?.includes(chosen.ptsUs) &&
+            !visited.has(precedingProbe) && bytesRead + chunkSize <= planningLimit()) {
+          nextCandidate = precedingProbe;
+          break;
+        }
         if (chosen) return {chosen, estimate: projectedTargetOffset() ?? estimate};
         windowHasPreTargetRap ||= [...plannedRaps.values()].some(rap =>
           rap.planningWindow === planningWindow && rap.ptsUs <= sourceTargetUs);
@@ -667,7 +683,11 @@ export function createMseRecordedSeekSession({
         const refinementNeedsReposition = refinementDistance > 4n * chunkSize ||
           (refined !== null && refined < candidate && closestFutureRap() !== null &&
             !windowHasPreTargetRap);
-        if ((!windowHasPreTargetRap || (refined !== null && refined >= offset)) && windowHasTimedEvidence && refinedOutsideWindow &&
+        const windowPassedTarget = anchorAfter && anchorAfter.offset >= candidate &&
+          anchorAfter.offset < offset && [...tracks.values()].some(track =>
+            candidateVideoTrack(track) && plannedVideoThrough.get(
+              `${planningWindow}:${track.trackId}`) >= sourceTargetUs + RECOVERY_STABLE_WINDOW_US);
+        if ((!windowHasPreTargetRap || windowPassedTarget || (refined !== null && refined >= offset)) && windowHasTimedEvidence && refinedOutsideWindow &&
             refinementNeedsReposition &&
             !visited.has(refined)) {
           nextCandidate = refined;
@@ -692,6 +712,48 @@ export function createMseRecordedSeekSession({
     }
     const chosen = bestRap();
     if (chosen) return {chosen, estimate: projectedTargetOffset() ?? estimate};
+    // If all layers encounter a known loss just after the target, preserve
+    // the clean prefix. Landing still has to prove actual target coverage.
+    const prefix = bestRap({throughTargetOnly: true});
+    if (prefix && damageEpisodes.some(e => e.trackId === prefix.trackId &&
+        e.startUs > sourceTargetUs && e.startUs <= sourceTargetUs + RECOVERY_STABLE_WINDOW_US)) {
+      return {chosen: prefix, estimate: projectedTargetOffset() ?? estimate};
+    }
+    // If no intact layer covers the target, the landing decoder may hold
+    // the last complete picture across a proved source-damage episode. Start
+    // before the loss, never at the later recovery picture.
+    const concealment = [...plannedRaps.values()].filter(rap => {
+      const episode = damageEpisodes.find(e => e.trackId === rap.trackId &&
+        e.startUs > rap.ptsUs && e.startUs <= sourceTargetUs &&
+        e.endUs !== null && e.endUs > sourceTargetUs);
+      return episode && tracks.has(rap.trackId) &&
+        [...futureRaps.values()].some(point => point.trackId === rap.trackId &&
+          point.planningWindow === rap.planningWindow && point.ptsUs >= episode.endUs) &&
+        !damageEpisodes.some(e => e.trackId === rap.trackId && e.startUs <= rap.ptsUs &&
+          (e.endUs === null || e.endUs > rap.ptsUs));
+    }).sort((a, b) => a.ptsUs > b.ptsUs ? -1 : a.ptsUs < b.ptsUs ? 1 : 0)[0];
+    if (concealment) {
+      const levels = new Set((tracks.get(concealment.trackId).assetGroups ?? [])
+        .map(group => group.selectionLevel));
+      const audio = [...tracks.values()].filter(track => track.kind === 'audio' &&
+        track.codec === 'aac-latm' && (!levels.size || track.assetGroups?.some(
+          group => levels.has(group.selectionLevel))));
+      const gaps = audio.map(track => {
+        const ranges = plannedAudioRanges.get(`${concealment.planningWindow}:${track.trackId}`) ?? [];
+        if (ranges.some(r => r.startUs <= sourceTargetUs + AAC_EDGE_TOLERANCE_US &&
+            r.endUs >= sourceTargetUs - AAC_EDGE_TOLERANCE_US)) return null;
+        const before = ranges.filter(r => r.endUs < sourceTargetUs).at(-1);
+        const after = ranges.find(r => r.startUs > sourceTargetUs);
+        return before && after ? after.startUs : null;
+      });
+      if (requiredTracks.includes('audio') && gaps.length && gaps.every(time => time !== null)) {
+        const next = gaps.reduce((a, b) => a < b ? a : b);
+        const nextSeconds = Number(next - BigInt(presentationStartUs)) / 1000000;
+        throw new MseRecordedSeekError('source-gap',
+          `The recording has no matching audio at the requested time; audio resumes at ${nextSeconds.toFixed(3)} s.`);
+      }
+      return {chosen: concealment, estimate: projectedTargetOffset() ?? estimate};
+    }
     throw new MseRecordedSeekError('no-rap');
   };
 
@@ -722,6 +784,9 @@ export function createMseRecordedSeekSession({
     return hasNativeHeldFrameEvidence(evidence);
   };
   const singleLanding = async ({chosen, estimate}) => {
+    if (chosen.ptsUs <= BigInt(presentationStartUs) + 2000n) {
+      flowControl.enableNaturalStart?.(Number(chosen.ptsUs - BigInt(presentationStartUs)) / 1e6);
+    }
     authorizeLandingBudget({chosen, estimate});
     const chosenTrack = tracks.get(chosen.trackId);
     await activateVideoTrack(chosenTrack, chosen);
@@ -797,6 +862,9 @@ export function createMseRecordedSeekSession({
       const plan = await backwardPlan();
       const result = await singleLanding(plan);
       ensureActive();
+      if (result.landingMode === 'natural-start' && Number(targetUs) > 0) {
+        media.currentTime = flowControl.entryRange().start;
+      }
       phase = 'committing';
       await demuxer.finishMseRecordedSeek(BigInt(targetUs));
       phase = 'complete';

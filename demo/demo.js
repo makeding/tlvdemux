@@ -1153,6 +1153,7 @@ async function playSource(source, probeResult, generation, startTimeSeconds = 0,
       appendLog(`トラック ${track.kind} packet_id=0x${track.packetId.toString(16)} codec=${track.codec}`);
       if (track.kind === 'video') {
         knownVideoTracks.set(track.packetId, track);
+        if (track.trackId === selectedVideo) selectedVideoTrack = track;
         renderVideoTracks();
         const previousGroup = selectedVideoTrack?.assetGroups?.[0];
         const matchingReplacement = selectedVideo === null && selectedVideoTrack &&
@@ -1875,7 +1876,6 @@ function bindPlaybackMediaEvents(media) {
     activeRecordedPlaybackController?.submitEvent({
       type: 'waiting', mediaTime: media.currentTime,
     });
-    activeGapRecovery?.notifyWaiting();
   }, options);
   media.addEventListener('pause', () => {
     activeGapRecovery?.notifyPlaybackPaused();

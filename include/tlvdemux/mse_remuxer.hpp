@@ -243,6 +243,7 @@ public:
     /** Set the recording-to-MSE timeline offset shared by startup and seeks. */
     void setTimestampOffset(std::int64_t timestamp_offset_us);
     /** Arm or clear the one-shot source target for recorded-seek concealment. */
+    void setRecordedPlayback(bool recorded);
     void setRecordedSeekConcealmentTarget(
         std::optional<std::int64_t> presentation_time_us);
     MseRecordedSeekLandingEvidence recordedSeekLandingEvidence() const;

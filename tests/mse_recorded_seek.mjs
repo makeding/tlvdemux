@@ -50,6 +50,7 @@ function fixture({
   let session;
   let landingPushes = 0;
   let backwardPushes = 0;
+  let probeCountAtFirstPreTargetRap = null;
   let setIndexDurationCalls = 0;
   const source = {
     size: BigInt(sourceSize),
@@ -178,6 +179,9 @@ function fixture({
             trackId: 1, ptsValue, restartOffset: position + BigInt(index * 4096),
           }));
         for (const observed of observedRaps) {
+          if (observed.ptsValue <= BigInt(Math.round(targetTimeSeconds * 1e6)) + 2_000_000n) {
+            probeCountAtFirstPreTargetRap ??= operations.filter(([phase]) => phase === 'backward-plan').length;
+          }
           session.observeAccessUnit({
             codec: 'hevc', trackId: observed.trackId,
             ptsValue: observed.ptsValue, ptsTimescale: 1_000_000,
@@ -259,6 +263,7 @@ function fixture({
     get flushLandingCalls() { return flushLandingCalls; },
     get setIndexDurationCalls() { return setIndexDurationCalls; },
     get backwardPushes() { return backwardPushes; },
+    get probeCountAtFirstPreTargetRap() { return probeCountAtFirstPreTargetRap; },
   };
 }
 
@@ -381,7 +386,8 @@ function fixture({
   assert.equal(result.rapPresentationTimeUs, 49_000_000n);
   assert.equal(result.budgetBytes, 48n * BigInt(MiB),
     'a RAP discovered at the 32 MiB frontier did not promote the same stable window');
-  assert.equal(seek.operations.filter(([phase]) => phase === 'backward-plan').length, 2,
+  assert.equal(seek.operations.filter(([phase]) => phase === 'backward-plan').length,
+    seek.probeCountAtFirstPreTargetRap,
     'frontier promotion repositioned away from the still-maturing RAP');
 }
 

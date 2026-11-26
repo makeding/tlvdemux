@@ -61,12 +61,13 @@ export function commonBufferedAhead(
 }
 
 // A fragment mapped to zero can have a later first presentable frame (HEVC
-// reorder delay). Use the browser's actual entry within that same fragment.
+// reorder delay or startup loss). Require the browser's first A/V entry
+// to overlap committed video on that zero-origin timeline.
 export function recordedStartupRange(queues, tracks) {
   const first = commonBufferedRanges(queues, tracks)[0];
   const video = queues.get('video')?.committedRanges?.() ?? [];
-  return first && video.some(range => range.start <= ENTRY_TOLERANCE_SECONDS &&
-    range.end > first.start) ? first : null;
+  return first && video.some(range => range.start <= ENTRY_TOLERANCE_SECONDS) &&
+    video.some(range => range.start < first.end && range.end > first.start) ? first : null;
 }
 
 export function startMsePlayback({

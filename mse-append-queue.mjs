@@ -242,10 +242,10 @@ export class MseAppendQueue {
     }
 
     const ranges = this.bufferedRanges();
-    if (this.trimBeforeTime !== null && ranges.length) {
+    if (this.trimBeforeTime !== null) {
       const requestedEnd = this.trimBeforeTime;
-      const start = ranges[0].start;
-      const removeEnd = Math.min(requestedEnd, ranges[ranges.length - 1].end);
+      const start = ranges[0]?.start;
+      const removeEnd = Math.min(requestedEnd, ranges.at(-1)?.end);
       const force = this.forceTrim;
       this.trimBeforeTime = null;
       this.forceTrim = false;
@@ -370,6 +370,7 @@ export class MseAppendQueue {
       this.retryTimer = null;
       try {
         this.pump();
+        this.resolveWaiters();
       } catch (error) {
         this.fail(error);
       }

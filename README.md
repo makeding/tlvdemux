@@ -402,8 +402,11 @@ The requested time is immutable. Successful landing is `exact` when real
 committed coded A/V covers the target and the actual SourceBuffer intersection
 also covers it; for a matched pair, an AAC start edge may trail the
 video-covered target by at most one 48 kHz AAC frame (22 ms) for frame-boundary
-quantization. `natural-start` is allowed only at recording time zero when AAC
-starts at zero and the first stable real video RAP follows naturally; and
+quantization. `natural-start` accepts a request in the recording's leading
+interval before the first presentable A/V frame. A nonzero request requires
+the planner to prove that it restarted at the recording's initial RAP; it
+aligns to the first overlapping committed and buffered A/V range, not a later
+island. A seek into a later timeline gap cannot use this rule.
 `held-frame` requires native proof that the target lies inside a real damage
 episode with a complete earlier frame and a later stable RAP. Damage-episode
 RAPs are excluded, so severe damage may choose an earlier verified decodable
@@ -418,6 +421,10 @@ video RAP is discarded. It may seal a short real AAC prefix, but never copies AA
 future RAP at the target, performs a second landing, exceeds its single
 candidate-proved authorization, scales a limit by playback rate, or enters the
 Live state machine.
+
+When source damage leaves no matching AAC at the target, a held picture alone
+is not an A/V landing. If the scan establishes both edges of the audio gap, the
+seek reports where audio resumes and leaves the recording open for another seek.
 
 While an explicit seek is proving that landing, a permanent canvas slot retains
 the last actually presented frame (or an honest black slot before any frame).
@@ -554,7 +561,9 @@ reread, or hidden recovery seek.
 
 Recovery also requires decodable MSE media after the damage boundary. A
 selected-video source-damage marker seals and emits every complete valid video
-sample before the loss and retains the existing source timeline mapping. The
+sample before the loss and retains the existing source timeline mapping. On
+recorded input the last complete picture can be held until the next verified
+decode boundary, allowing continuous AAC to play across the video loss. The
 first real RAP then opens a bounded observation period: its GOP is discarded,
 another source-damage marker vetoes it, and video output resumes only at the
 next real RAP after one complete damage-free GOP. No candidate GOP is cached.

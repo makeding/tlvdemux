@@ -3,6 +3,7 @@ public:
     explicit HevcMuxer(Output& output) : BaseMuxer("video", 1, output), output_(output) {}
 
     bool started() const noexcept { return started_; }
+    void set_recorded_playback(bool recorded) noexcept { recorded_playback_ = recorded; }
     bool output_started() const noexcept { return output_started_; }
     bool audio_output_ready() const noexcept {
         return started_ || recovery_observation_eligible_;
@@ -246,6 +247,11 @@ public:
                         });
                         recovery_episode_reported_ = true;
                     }
+                } else if (recorded_playback_) {
+                    // Keep the last real picture until the next verified GOP
+                    // supplies its decode boundary. Do not leave an MSE gap
+                    // across which the media element cannot advance.
+                    emit_ready_keeping_pending();
                 } else {
                     flush();
                 }
@@ -661,6 +667,7 @@ private:
     bool started_ = false;
     bool output_started_ = false;
     bool recovery_observation_eligible_ = false;
+    bool recorded_playback_ = false;
     bool no_rasl_output_ = false;
     bool sequence_start_ = true;
     std::optional<std::int64_t> timeline_offset_ticks_;

@@ -40,6 +40,7 @@ export function createMsePlaybackFlowControl({
     throw new TypeError(`Unknown MSE playback entry kind: ${entryKind}`);
   }
   let startupBytes = 0;
+  let initialRapBoundary = null;
   let committedLandingMode = null;
   let currentRequiredTracks = normalizeRequiredTracks(requiredTracks);
   const requiredQueues = () => selectRequiredQueues(queues, currentRequiredTracks);
@@ -101,27 +102,31 @@ export function createMsePlaybackFlowControl({
     return buffered ? committedBoundary : null;
   };
   const naturalStartRange = () => {
-    if (!allowNaturalStart || entryKind !== 'seek' || entryTimeSeconds !== 0 ||
+    if ((initialRapBoundary === null && (!allowNaturalStart || entryTimeSeconds !== 0)) || entryKind !== 'seek' ||
         currentRequiredTracks.length !== 2 ||
         !currentRequiredTracks.includes('video') ||
         !currentRequiredTracks.includes('audio')) return null;
     const video = queues.get('video');
     const audio = queues.get('audio');
     if (!video || !audio) return null;
-    const audioCommitted = coveringBufferedRange(
-      audio.committedRanges?.() ?? [], 0, entryToleranceSeconds,
-    );
-    const audioBuffered = coveringBufferedRange(
-      audio.bufferedRanges?.() ?? [], 0, browserBoundaryToleranceSeconds,
-    );
-    if (!audioCommitted || !audioBuffered) return null;
     const videoCommitted = (video.committedRanges?.() ?? [])
-      .filter(range => range.end > range.start && range.start >= 0)
+      .filter(range => range.end > Math.max(0, initialRapBoundary ?? 0) + entryToleranceSeconds &&
+        range.start >= 0)
       .sort((left, right) => left.start - right.start)[0];
-    if (!videoCommitted || audioCommitted.end < videoCommitted.start) return null;
+    if (!videoCommitted) return null;
     const videoBuffered = (video.bufferedRanges?.() ?? []).find(range =>
       range.start < videoCommitted.end && range.end > videoCommitted.start);
-    return videoBuffered ? {start: 0, end: Math.min(audioCommitted.end, videoCommitted.end)} : null;
+    if (!videoBuffered) return null;
+    const audioCommitted = (audio.committedRanges?.() ?? []).find(range =>
+      range.start < videoCommitted.end && range.end > videoCommitted.start);
+    const audioBuffered = (audio.bufferedRanges?.() ?? []).find(range =>
+      range.start < videoCommitted.end && range.end > videoCommitted.start);
+    if (!audioCommitted || !audioBuffered) return null;
+    const start = Math.max(videoCommitted.start, videoBuffered.start,
+      audioCommitted.start, audioBuffered.start);
+    const end = Math.min(videoCommitted.end, videoBuffered.end,
+      audioCommitted.end, audioBuffered.end);
+    return entryTimeSeconds <= start && start < end ? {start, end} : null;
   };
   const heldFrameEntryRange = () => {
     if (entryKind !== 'seek' || !currentRequiredTracks.includes('video') ||
@@ -153,6 +158,7 @@ export function createMsePlaybackFlowControl({
   };
 
   const api = {
+    enableNaturalStart(boundary) { initialRapBoundary = boundary; },
     entryKind,
     get entryTimeSeconds() { return entryTimeSeconds; },
     get requiredTracks() { return [...currentRequiredTracks]; },
@@ -191,7 +197,9 @@ export function createMsePlaybackFlowControl({
       );
     },
     async afterPush(byteLength, isActive = () => true) {
-      trim();
+      // A damaged GOP can span the normal back buffer. Removing its RAP
+      // during landing also evicts the dependent picture held at the target.
+      if (entryKind !== 'seek') trim();
       // Live A/V recovery has no byte- or callback-based terminal boundary.
       // While there is no playable required-track intersection, keep consuming
       // input so the remuxer can observe a later stable RAP/AAC pair. The core
