@@ -4,6 +4,13 @@
 > プロジェクトで `tlvdemux` 名前空間を使用していました。該当項目は
 > **旧 `tlvdemux` 実装**と表記します。これは別製品ではなく、歴史上の名称です。
 
+## [0.3.8] - 2026-11-26
+
+> npm の公開取り消しに伴い、新しいバージョン番号で再公開します。
+> Nix shell の変更がバージョン更新の理由ではありません。
+
+- Nix shell の Apple SDK 選択を親 shell の環境変数から独立させました。
+
 ## [0.3.7] - 2026-11-26
 
 - video-only の 3 RAP recovery と candidate MediaSource path を、対応 A/V の単一 evidence

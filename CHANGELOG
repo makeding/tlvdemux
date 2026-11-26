@@ -5,6 +5,13 @@
 > labelled **legacy `tlvdemux` implementation**; this is a historical name,
 > not a separate product line.
 
+## [0.3.8] - 2026-11-26
+
+> Republished under a new version after npm unpublishing; the version bump is
+> not caused by the Nix shell change.
+
+- Initialize Apple SDK selection independently of an enclosing Nix shell.
+
 ## [0.3.7] - 2026-11-26
 
 - Replace the video-only three-RAP recovery and candidate-MediaSource paths
