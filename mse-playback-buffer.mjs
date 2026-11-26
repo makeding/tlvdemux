@@ -60,6 +60,15 @@ export function commonBufferedAhead(
   return range ? Math.max(0, range.end - media.currentTime) : 0;
 }
 
+// A fragment mapped to zero can have a later first presentable frame (HEVC
+// reorder delay). Use the browser's actual entry within that same fragment.
+export function recordedStartupRange(queues, tracks) {
+  const first = commonBufferedRanges(queues, tracks)[0];
+  const video = queues.get('video')?.committedRanges?.() ?? [];
+  return first && video.some(range => range.start <= ENTRY_TOLERANCE_SECONDS &&
+    range.end > first.start) ? first : null;
+}
+
 export function startMsePlayback({
   media,
   queues,
@@ -74,11 +83,12 @@ export function startMsePlayback({
   const range = liveMode
     ? ranges.find(item => item.end > currentTime + 0.001)
     : ranges.find(item => item.start <= currentTime + ENTRY_TOLERANCE_SECONDS &&
-        item.end > currentTime + 0.001);
+        item.end > currentTime + 0.001) ??
+      (currentTime === 0 ? recordedStartupRange(queues, requiredTracks) : null);
   if (!range) return null;
   const commonAhead = range.end - Math.max(currentTime, range.start);
   if (liveMode && commonAhead < minimumLiveBufferSeconds) return null;
-  const aligned = liveMode && currentTime < range.start - 0.001;
+  const aligned = (liveMode || currentTime === 0) && currentTime < range.start - 0.001;
   if (aligned) media.currentTime = range.start;
   return {range, commonAhead, aligned, playResult: play()};
 }

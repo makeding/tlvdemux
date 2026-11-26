@@ -58,7 +58,7 @@ export function createMseOutputPipeline({
       return;
     }
     if (freshRecordedEntryAlignment && initialEntryBoundaryUs !== null &&
-        segment.type === 'audio' && BigInt(segment.startTimeUs) < initialEntryBoundaryUs) {
+        segment.type === 'audio' && BigInt(segment.endTimeUs) <= initialEntryBoundaryUs) {
       discard('entry-prefix', segment);
       return;
     }

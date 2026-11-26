@@ -185,7 +185,8 @@ for (const firstType of ['video', 'audio']) {
   assert.deepEqual(pipeline.queues.get('audio').operations, [
     ['offset', -0.166833],
     ['append', 2, null],
-  ], `${firstType}-first audio prefix was not cut at the video entry mapping`);
+    ['append', 4, {startTimeSeconds: 0.004875, endTimeSeconds: 0.260875}],
+  ], `${firstType}-first overlapping audio fragment was discarded`);
 }
 
 {
@@ -216,7 +217,7 @@ for (const firstType of ['video', 'audio']) {
     ['offset', -0.6],
     ['append', 2, null],
   ], 'fresh Recorded audio did not share the video boundary mapping');
-  pipeline.onMseSegment(segment('audio', 5, 100000n, 700000n));
+  pipeline.onMseSegment(segment('audio', 5, 100000n, 600000n));
   pipeline.onMseSegment(segment('audio', 6, 600000n, 800000n));
   assert.deepEqual(pipeline.queues.get('audio').operations.at(-1), [
     'append', 6, {startTimeSeconds: 0.6, endTimeSeconds: 0.8},

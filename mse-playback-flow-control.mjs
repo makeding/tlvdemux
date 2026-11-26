@@ -6,6 +6,7 @@ import {
   coveringBufferedRange,
   coveringRange,
   normalizeRequiredTracks,
+  recordedStartupRange,
   selectRequiredQueues,
 } from './mse-playback-buffer.mjs';
 import {
@@ -150,7 +151,7 @@ export function createMsePlaybackFlowControl({
       if (entryKind === 'seek') return seekEntryRange() ?? naturalStartRange();
       return coveringRange(
         queues, entryTimeSeconds, entryToleranceSeconds, currentRequiredTracks,
-      );
+      ) ?? (entryTimeSeconds === 0 ? recordedStartupRange(queues, currentRequiredTracks) : null);
     },
     landingMode() {
       return committedLandingMode ?? detectedLandingMode();
@@ -186,7 +187,9 @@ export function createMsePlaybackFlowControl({
       if (!isActive()) return {commonAhead: 0, entryCovered: api.entryCovered()};
 
       const mode = detectedLandingMode();
-      if (mode) {
+      if (entryKind === 'startup' && api.entryRange()) {
+        committedLandingMode = 'exact';
+      } else if (mode) {
         committedLandingMode = mode;
       } else if (!committedLandingMode && entryKind === 'startup') {
         startupBytes += byteLength;
