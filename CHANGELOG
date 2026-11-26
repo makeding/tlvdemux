@@ -5,7 +5,7 @@
 > labelled **legacy `tlvdemux` implementation**; this is a historical name,
 > not a separate product line.
 
-## Unreleased
+## [0.3.7] - 2026-11-26
 
 - Replace the video-only three-RAP recovery and candidate-MediaSource paths
   with one matched A/V evidence machine (`starting`, `av`, `switching`,
