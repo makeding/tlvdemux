@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tlvdemux MMTS プレーヤー</title>
-  <link rel="stylesheet" href="demo.css?v=hlg-pq">
+  <link rel="stylesheet" href="demo.css?v=hdr-comparison">
 </head>
 <body>
   <main>
@@ -25,9 +25,8 @@
               <video id="video" controls playsinline muted></video>
               <canvas id="videoFreezeCanvas" class="video-freeze-canvas" aria-hidden="true" hidden></canvas>
               <div id="videoRecoveryStatus" class="video-recovery-status" role="status"></div>
-              <canvas id="hlgSdrWebGpuCanvas" class="hlg-sdr-canvas" aria-hidden="true" hidden></canvas>
-              <canvas id="hlgSdrCanvas" class="hlg-sdr-canvas" aria-hidden="true" hidden></canvas>
-              <canvas id="hlgPqCanvas" class="hlg-sdr-canvas hlg-pq-canvas" aria-hidden="true" hidden></canvas>
+              <canvas id="hlgPqCanvas" class="video-output-canvas" aria-hidden="true" hidden></canvas>
+              <canvas id="browserSdrCompareCanvas" class="video-output-canvas compare-output" aria-hidden="true" hidden></canvas>
               <div id="subtitleOverlay" class="subtitle-overlay" aria-live="off"></div>
             </div>
           </div>
@@ -112,14 +111,13 @@
         </select>
       </label>
       <label>
-        HLG 出力
+        映像出力
         <select id="toneMappingMode">
-          <option value="auto">自動</option>
-          <option value="force">強制 SDR 解釈</option>
-          <option value="on_compare">強制（左: 未補正 / 右: 補正）</option>
-          <option value="prototype" selected>受控比較（左: carrier / 右: BT.2446）</option>
-          <option value="hdr_pq">HLG → PQ</option>
-          <option value="off">無効（原信号）</option>
+          <option value="auto" selected>自動</option>
+          <option value="hdr_pq">HDR（PQ）</option>
+          <option value="sdr">SDR（ブラウザー）</option>
+          <option value="hdr_compare">HDR 比較（左: 原信号 / 右: PQ）</option>
+          <option value="sdr_compare">SDR 比較（左: 原信号 / 右: SDR）</option>
         </select>
       </label>
       <label>
@@ -186,6 +184,6 @@
   </main>
 
   <script src="/libaribhtml5/libaribhtml5.js"></script>
-  <script type="module" src="demo.js?v=hlg-pq"></script>
+  <script type="module" src="demo.js?v=hdr-comparison"></script>
 </body>
 </html>

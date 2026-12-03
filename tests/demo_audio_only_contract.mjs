@@ -26,8 +26,8 @@ assert.match(css, /\.video-recovery-status\s*\{[\s\S]*position:\s*absolute;[\s\S
 const freezeStyle = css.match(/\.video-freeze-canvas\s*\{([^}]*)\}/)?.[1] ?? '';
 assert.doesNotMatch(freezeStyle, /clip-path/,
   'Recorded seek exposes a raw-video strip below the frozen SDR presentation');
-assert.match(demo, /renderedFrameSource:\s*hlgSdrRenderer/,
-  'the freeze slot is not driven by completed SDR presentations');
+assert.match(demo, /createVideoFreeze\(\{[\s\S]*?\bonDemandFrameSource,/,
+  'the freeze slot is not driven by completed output presentations');
 assert.match(demo, /videoFreeze\.releaseAfterPresentation\(targetTimeSeconds\)/,
   'the seek cover is released before the landed SDR frame is presented');
 assert.match(binding, /TLV_VIDEO_UNAVAILABLE/,

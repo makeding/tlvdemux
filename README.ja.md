@@ -289,10 +289,10 @@ Live state machine への移行は禁止です。
 なければ正直な黒画面）を保持します。`video.seeking` が true になった後に native controls が decode した
 target frame はこの snapshot を置換できません。特に `rain.tlv` の約 44 秒への seek では、UI が A/V pair を
 確認中の間に破損した通常 GOP を露出せず、正確な対応降雨 pair の landing 後だけ cover を解除します。
-HLG-SDR 補正が有効な場合、この slot は独立した raw video callback ではなく、描画完了した SDR canvas の
-提示だけを frame source にします。seek 中は native controls 用の領域を含む映像面全体を cover し、新しい
+デモの出力 canvas が有効な場合、この slot は毎フレームをコピーせず、seek 時に直前の提示を保存します。
+seek 中は native controls 用の領域を含む映像面全体を cover し、新しい
 raw frame が古い補正済み frame の下に露出することを禁止します。exact landing 後も、pause 中を含め、
-SDR renderer が landing frame を提示してから cover を解除します。
+出力 renderer が landing frame を提示してから cover を解除します。
 
 利用可能な RAP なし、EOF、commit／buffered A/V の非交差、native damage evidence 不足、
 または budget 消費の場合は `MSE_SEEK_NO_COMMON_AV` で読み込みを停止します。これを
@@ -699,7 +699,7 @@ python3 scripts/compare_qvc_color.py --tlvdemux ./build/tlvdemux \
   --bs-mode current-sdr
 ```
 
-browser demo の受控 prototype と同じ `1/13/9` carrier と prototype LUT を測る場合は、
+`1/13/9` carrier と prototype LUT を測る場合は、
 `prototype-sdr` を選択します。
 
 ```sh

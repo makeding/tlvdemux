@@ -1,3 +1,5 @@
+import {videoOutputSize} from './video-output-canvas.mjs';
+
 const VERTEX = `#version 300 es
 out vec2 uv;
 void main() {
@@ -133,11 +135,7 @@ export class HlgPqRenderer {
         canvas.hidden = true;
         return;
       }
-      const scale = Math.min(1,
-        video.clientWidth * devicePixelRatio / video.videoWidth,
-        video.clientHeight * devicePixelRatio / video.videoHeight);
-      const width = Math.max(1, Math.round(video.videoWidth * scale));
-      const height = Math.max(1, Math.round(video.videoHeight * scale));
+      const [width, height] = videoOutputSize(video);
       const resized = canvas.width !== width || canvas.height !== height ||
         !this.bufferConfigured;
       if (resized) {

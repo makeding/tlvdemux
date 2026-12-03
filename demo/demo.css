@@ -112,6 +112,8 @@ h2 { font-size: 15px; }
   background: #080b09;
 }
 
+.broadcast-media-plane video.browser-sdr { dynamic-range-limit: standard; }
+
 .video-recovery-status {
   position: absolute;
   z-index: 2;
@@ -146,27 +148,27 @@ h2 { font-size: 15px; }
   visibility: hidden;
 }
 
-.hlg-sdr-canvas {
+.video-output-canvas {
+  --controls-inset: 0px;
+  --comparison-inset: 0%;
   position: absolute;
   z-index: 0;
   inset: 0;
   width: 100%;
   height: 100%;
-  clip-path: inset(0 0 42px);
+  object-fit: contain;
+  clip-path: inset(0 0 var(--controls-inset) var(--comparison-inset));
   pointer-events: none;
   background: transparent;
 }
 
-.hlg-pq-canvas {
-  object-fit: contain;
-  clip-path: none;
+.video-output-canvas.compare-output { --comparison-inset: 50%; }
+
+.broadcast-media-plane:is(:hover, :focus-within) .video-output-canvas {
+  --controls-inset: 42px;
 }
 
-.broadcast-media-plane:is(:hover, :focus-within) .hlg-pq-canvas {
-  clip-path: inset(0 0 42px);
-}
-
-.broadcast-media-plane:has(.hlg-pq-canvas:not([hidden])) video::-webkit-media-controls-panel {
+.broadcast-media-plane:has(.video-output-canvas:not([hidden])) video::-webkit-media-controls-panel {
   background: #080b09;
 }
 
@@ -339,8 +341,6 @@ button.quiet { min-height: 30px; padding: 0 10px; background: transparent; font-
 .metric.highlight span { color: #c8d8cd; }
 .metric.video-color[data-state="hdr"] { background: #6a3d78; color: #fff; }
 .metric.video-color[data-state="hdr"] span { color: #eadcf0; }
-.metric.video-color[data-state="hlg-sdr"] { background: #a86722; color: #fff; }
-.metric.video-color[data-state="hlg-sdr"] span { color: #f8e1c2; }
 .metric.video-color[data-state="sdr"] { background: #315e42; color: #fff; }
 .metric.video-color[data-state="sdr"] span { color: #c8d8cd; }
 

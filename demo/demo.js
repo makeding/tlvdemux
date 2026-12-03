@@ -1,6 +1,6 @@
 import { DataBroadcastController } from './data-broadcast.js?v=webkit-canvas-plane-v4';
-import { HlgSdrRenderer } from '../hlg-sdr-renderer.mjs?v=seek-frame-sync-v1';
-import { HlgPqRenderer } from './hlg-pq-renderer.mjs';
+import { HlgPqRenderer } from './hlg-pq-renderer.mjs?v=hdr-comparison';
+import {createBrowserSdrComparison} from './video-output-canvas.mjs';
 import {
   automaticLayerSwitchEnabled,
   audioTrackChoices,
@@ -34,7 +34,7 @@ import {
 } from './recorded-playback.js?v=recorded-controller-v1';
 import {createMediaElementProxy, formatBytes}
   from './media-utils.js?v=unified-av-recovery-v1';
-import {createVideoFreeze} from './video-freeze.mjs?v=hlg-pq';
+import {createVideoFreeze} from './video-freeze.mjs?v=hdr-comparison';
 import {
   RangeUnsupportedError,
   createBlobRecordedSource,
@@ -70,7 +70,7 @@ const elements = Object.fromEntries([
   'videoPacketId', 'normalButton', 'cancelButton', 'clearButton',
   'probeState', 'duration', 'videoColor', 'sourceSize', 'transferred', 'log',
   'video', 'mediaInfo', 'liveMode', 'videoTrack', 'audioTrack', 'subtitleTrack', 'subtitleOverlay',
-  'toneMappingMode', 'hlgSdrCanvas', 'hlgSdrWebGpuCanvas', 'hlgPqCanvas', 'videoFreezeCanvas',
+  'toneMappingMode', 'browserSdrCompareCanvas', 'hlgPqCanvas', 'videoFreezeCanvas',
   'playbackNotice', 'videoRecoveryStatus',
   'captionVisible', 'superimposeVisible',
   'broadcastViewport', 'broadcastVideoSurface', 'broadcastMediaPlane', 'broadcastFrame', 'dataRemote',
@@ -89,15 +89,8 @@ const dataBroadcast = new DataBroadcastController({
   url: elements.dataUrl,
 });
 dataBroadcast.setLogger(appendLog);
-const hlgSdrRenderer = new HlgSdrRenderer({
-  video: elements.video,
-  webGpuCanvas: elements.hlgSdrWebGpuCanvas,
-  webGlCanvas: elements.hlgSdrCanvas,
-  onError: (backend, error) =>
-    appendLog(`${backend} HLG-SDR 補正を利用できません: ${error.message || error}`),
-  onBackendChange: backend => appendLog(`HLG-SDR 補正レンダラー: ${backend}`),
-});
 let pqOutputError = null;
+let sdrComparisonError = null;
 const hlgPqRenderer = new HlgPqRenderer({
   video: elements.video, canvas: elements.hlgPqCanvas,
   onError(error) {
@@ -107,20 +100,30 @@ const hlgPqRenderer = new HlgPqRenderer({
   },
   onFirstFrame: updateVideoColorStatus,
 });
+const sdrComparison = createBrowserSdrComparison({
+  video: elements.video, canvas: elements.browserSdrCompareCanvas,
+  onError(error) {
+    sdrComparisonError = error;
+    appendLog(`SDR 比較を適用できません: ${error.message}。原信号で再生します。`);
+    updateVideoColorStatus();
+  },
+  onFirstFrame: updateVideoColorStatus,
+});
+const onDemandFrameSource = {
+  get activeCanvas() { return hlgPqRenderer.activeCanvas ?? sdrComparison.activeCanvas; },
+  get hasActivePresentation() { return this.activeCanvas !== null; },
+  get isComparison() { return this.activeCanvas?.classList.contains('compare-output'); },
+  onRenderedFrame(listener) {
+    const stopPq = hlgPqRenderer.onRenderedFrame(listener);
+    const stopSdr = sdrComparison.onRenderedFrame(listener);
+    return () => { stopPq(); stopSdr(); };
+  },
+};
 const videoFreeze = createVideoFreeze({
   video: elements.video,
   canvas: elements.videoFreezeCanvas,
-  renderedFrameSource: hlgSdrRenderer,
-  hdrRenderedFrameSource: hlgPqRenderer,
+  onDemandFrameSource,
 });
-
-function setHlgSdrEnabled(enabled) {
-  hlgSdrRenderer.setEnabled(enabled);
-}
-
-function setHlgSdrLut(lut) {
-  hlgSdrRenderer.setColorLut(lut);
-}
 
 let wasmModule = null;
 let activeProbe = null;
@@ -151,9 +154,10 @@ let videoSelectionMode = 'auto';
 let knownVideoTracks = new Map();
 let currentVideoPresentationHint = null;
 let currentVideoProperties = null;
-let currentToneMappingMode = 'prototype';
-let currentHlgSdrLut = null;
-let prototypeHlgSdrLut = null;
+let currentToneMappingMode = elements.toneMappingMode.value;
+const hdrDisplayQueries = ['video-dynamic-range', 'dynamic-range']
+  .map(feature => matchMedia(`(${feature}: high)`));
+const hasHdrDisplay = () => hdrDisplayQueries.some(query => query.matches);
 let knownAudioTracks = new Map();
 let selectedSubtitlePacketId = null;
 let preferredSubtitlePacketId = null;
@@ -320,97 +324,57 @@ function appendLog(message) {
   elements.log.scrollTop = elements.log.scrollHeight;
 }
 
-function effectiveToneMappingMode(mode = currentToneMappingMode) {
-  if (mode === 'hdr_pq') return 'off';
-  if (mode !== 'auto') return mode;
-  const hdrOutput = matchMedia('(video-dynamic-range: high)').matches ||
-    matchMedia('(dynamic-range: high)').matches;
-  return hdrOutput ? 'off' : 'force';
-}
-
-function isForcedToneMapping(mode) {
-  return mode === 'force' || mode === 'on_compare';
-}
-
 function updateVideoColorStatus() {
-  const effectiveMode = effectiveToneMappingMode();
-  hlgSdrRenderer.setComparisonEnabled(
-    effectiveMode === 'on_compare' || effectiveMode === 'prototype');
+  const browserSdr = currentToneMappingMode === 'sdr';
+  const comparePq = currentToneMappingMode === 'hdr_compare';
+  const compareSdr = currentToneMappingMode === 'sdr_compare';
+  elements.video.classList.toggle('browser-sdr', browserSdr);
+  elements.hlgPqCanvas.classList.toggle('compare-output', comparePq);
   if (!currentVideoProperties) {
     elements.videoColor.textContent = '—';
     delete elements.videoColor.dataset.state;
-    setHlgSdrEnabled(false);
     hlgPqRenderer.setEnabled(false);
+    sdrComparison.setEnabled(false);
     return;
   }
-  const sourceTransfer = currentVideoProperties.sourceColor?.transfer;
-  const outputTransfer = currentVideoProperties.outputColor?.transfer;
+  const color = currentVideoProperties.sourceColor;
+  const transfer = color?.transfer;
+  const hdrSource = transfer === 16 || transfer === 18;
   let label = '色彩情報なし';
   let state = 'unknown';
-  const pqRequested = currentToneMappingMode === 'hdr_pq' && sourceTransfer === 18;
-  const pqInput = pqRequested && currentVideoProperties.sourceColor.primaries === 9 &&
-    currentVideoProperties.sourceColor.matrix === 9;
-  if (pqRequested) {
+  const auto = currentToneMappingMode === 'auto';
+  const pqInput = transfer === 18 && color.primaries === 9 && color.matrix === 9;
+  const pqRequested = transfer === 18 && (currentToneMappingMode === 'hdr_pq' || comparePq ||
+    (auto && hasHdrDisplay() && pqInput && !pqOutputError));
+  if (browserSdr || (auto && !hasHdrDisplay() && hdrSource)) {
+    label = browserSdr && hasHdrDisplay() && !CSS.supports('dynamic-range-limit', 'standard') ?
+      'SDR 制限非対応（原信号）' : 'SDR（ブラウザー）';
+    state = 'sdr';
+  } else if (compareSdr && hdrSource) {
+    label = sdrComparison.activeCanvas ? '左: 原信号 / 右: SDR' : sdrComparisonError ?
+      'SDR 比較非対応（原信号）' : 'SDR 比較（適用待ち）';
+    state = 'sdr';
+  } else if (pqRequested) {
     const active = hlgPqRenderer.hasActivePresentation;
-    label = active ? 'HDR · PQ' : pqOutputError || !pqInput ?
+    label = active ? (comparePq ? '左: 原信号 / 右: PQ' : 'HDR · PQ') : pqOutputError || !pqInput ?
       'HLG · PQ 非対応（原信号）' : 'HLG → PQ（適用待ち）';
     state = 'hdr';
-  } else if (currentVideoProperties.hlgSdrPrototype) {
-    label = 'HLG-SDR 原型（左: carrier / 右: BT.2446）';
-    state = 'hlg-sdr';
-  } else if (currentVideoProperties.sdrInHlg ||
-             (sourceTransfer === 18 && outputTransfer === 1)) {
-    label = 'HLG-SDR';
-    state = 'hlg-sdr';
-  } else if (sourceTransfer === 16) {
+  } else if (transfer === 16) {
     label = 'HDR · PQ';
     state = 'hdr';
-  } else if (sourceTransfer === 18) {
-    if (effectiveMode === 'prototype') {
-      label = 'HLG-SDR 原型（適用待ち）';
-      state = 'hlg-sdr';
-    } else if (isForcedToneMapping(effectiveMode)) {
-      label = 'HLG-SDR（適用待ち）';
-      state = 'hlg-sdr';
-    } else {
-      label = currentVideoPresentationHint === 'hdr' ? 'HDR · HLG' : 'HLG（判定不能）';
-      state = currentVideoPresentationHint === 'hdr' ? 'hdr' : 'hlg-unknown';
-    }
-  } else if (sourceTransfer === 1 || sourceTransfer === 11 || sourceTransfer === 14) {
+  } else if (transfer === 18) {
+    label = currentVideoPresentationHint === 'hdr' ? 'HDR · HLG' : 'HLG（判定不能）';
+    state = currentVideoPresentationHint === 'hdr' ? 'hdr' : 'hlg-unknown';
+  } else if (transfer === 1 || transfer === 11 || transfer === 14) {
     label = 'SDR';
     state = 'sdr';
   }
   elements.videoColor.textContent = label;
   elements.videoColor.dataset.state = state;
-  const sourceIsHlg = sourceTransfer === 18;
-  const applyLut = sourceIsHlg && effectiveMode !== 'off' &&
-    (currentVideoProperties.hlgSdrPrototype ||
-     isForcedToneMapping(effectiveMode) || currentVideoProperties.sdrInHlg);
-  setHlgSdrEnabled(applyLut);
-  hlgPqRenderer.setEnabled(pqInput && outputTransfer === 18 && !pqOutputError);
+  hlgPqRenderer.setEnabled(pqRequested && pqInput && !pqOutputError);
+  sdrComparison.setEnabled(compareSdr && hdrSource && !sdrComparisonError);
 }
-
-function toneMappingModeLabel(mode) {
-  if (mode === 'hdr_pq') return 'HLG → PQ';
-  if (mode === 'force') return '強制 SDR 解釈';
-  if (mode === 'on_compare') return '強制比較（左: 未補正 / 右: 補正）';
-  if (mode === 'prototype') return '受控原型（左: carrier / 右: BT.2446）';
-  return mode === 'off' ? '無効（原信号）' : '自動';
-}
-
-async function applyToneMappingMode(mode, announce = true) {
-  if (!['auto', 'force', 'on_compare', 'prototype', 'hdr_pq', 'off'].includes(mode)) return;
-  if (mode !== currentToneMappingMode) pqOutputError = null;
-  currentToneMappingMode = mode;
-  const lut = mode === 'prototype' ? prototypeHlgSdrLut : currentHlgSdrLut;
-  if (lut && mode !== 'hdr_pq') setHlgSdrLut(lut);
-  if (activeDemuxer) await activeDemuxer.setMseToneMappingMode(effectiveToneMappingMode(mode));
-  updateVideoColorStatus();
-  if (announce) {
-    appendLog(`HLG 出力を ${toneMappingModeLabel(mode)} に変更しました` +
-      (activeDemuxer ? '（次の映像 RAP から適用）' : '（次回再生から適用）'));
-  }
-}
+for (const query of hdrDisplayQueries) query.addEventListener('change', updateVideoColorStatus);
 
 function mediaErrorMessage(error = elements.video.error) {
   if (!error) return null;
@@ -1161,8 +1125,7 @@ async function playSource(source, probeResult, generation, startTimeSeconds = 0,
       const sourceTransfer = properties.sourceColor?.transfer ?? '不明';
       const outputTransfer = properties.outputColor?.transfer ?? '不明';
       appendLog(`映像属性更新 PTS=${properties.presentationTimeUs}us ` +
-        `入力transfer=${sourceTransfer} 出力transfer=${outputTransfer} ` +
-        `SDR解釈=${properties.sdrInHlg ? '有効' : '無効'}`);
+        `入力transfer=${sourceTransfer} 出力transfer=${outputTransfer}`);
     },
     onMseInit,
     onMseSegment,
@@ -1294,8 +1257,8 @@ async function playSource(source, probeResult, generation, startTimeSeconds = 0,
           currentVideoPresentationHint = event.videoPresentationHint;
           updateVideoColorStatus();
           appendLog(event.videoPresentationHint === 'hdr'
-            ? '現在の番組に HDR マークがあります：ブラウザの HLG 表示を維持します'
-            : '現在の番組に明確な SDR/HDR マークがありません：元の映像信号を維持します');
+            ? '現在の番組に HDR マークがあります'
+            : '現在の番組に明確な SDR/HDR マークがありません');
         }
         dataBroadcast.eventInformationChanged(event);
       }
@@ -1392,17 +1355,12 @@ async function playSource(source, probeResult, generation, startTimeSeconds = 0,
   };
   demuxer = new wasmModule.TlvDemuxer(demuxCallbacks);
   await demuxer.setMseRecoveryGeneration(BigInt(generation));
-  [currentHlgSdrLut, prototypeHlgSdrLut] = await Promise.all([
-    demuxer.hlgSdrColorLut(), demuxer.hlgSdrPrototypeColorLut(),
-  ]);
-  setHlgSdrLut(currentToneMappingMode === 'prototype'
-    ? prototypeHlgSdrLut : currentHlgSdrLut);
   await demuxer.configureTrackSelection({
     videoPacketId: initialVideoPacketId,
     audioPacketId: preferredAudioPacketId,
     subtitlePacketId: preferredSubtitlePacketId,
   });
-  await demuxer.setMseToneMappingMode(effectiveToneMappingMode());
+  await demuxer.setMseToneMappingMode('off');
   await demuxer.setSubtitlePassthroughEnabled(true);
   if (!liveMode) await demuxer.setMseTimestampOffset(-presentationStartUs);
   await demuxer.setMseOutputEnabled(!suppressOutput);
@@ -1828,10 +1786,9 @@ elements.normalButton.addEventListener('click', () => loadAndPlay(0, false, true
 elements.cancelButton.addEventListener('click', stopPlayback);
 elements.clearButton.addEventListener('click', () => { elements.log.textContent = ''; });
 elements.toneMappingMode.addEventListener('change', () => {
-  applyToneMappingMode(elements.toneMappingMode.value).catch(error => {
-    appendLog(`HLG 出力の変更に失敗しました: ${error.message || error}`);
-    elements.toneMappingMode.value = currentToneMappingMode;
-  });
+  currentToneMappingMode = elements.toneMappingMode.value;
+  pqOutputError = sdrComparisonError = null;
+  updateVideoColorStatus();
 });
 elements.videoTrack.addEventListener('change', () => {
   const value = elements.videoTrack.value;

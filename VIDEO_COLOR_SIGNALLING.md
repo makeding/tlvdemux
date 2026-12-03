@@ -121,14 +121,20 @@ flag: changing it would change the decoded colours. A true tone
 mapper would need to process decoded pixels through HLG inverse OETF, display
 mapping, and gamut conversion; MSE metadata cannot perform that operation.
 
-The demo exposes four policies:
+The demo exposes these output policies:
 
 | Policy | Behaviour |
 | --- | --- |
-| `auto` | Use structured programme hints and explicit B60 SDR metadata; otherwise preserve HLG. |
-| `force` | Remove the HLG transfer signalling from each HLG SPS and advertise SDR transfer `9/1/9`. This is user-controlled and is not a definitive SDR classification. |
-| `on_compare` | Apply the same signalling policy as `force`; the renderer leaves the left half without the 3D LUT and applies the C++-generated LUT to the right half. |
-| `off` | Preserve source signalling and let the browser handle HLG/HDR. |
+| `auto` | Default. Preserve source signalling. Prefer HLG → PQ on an HDR display when the PQ renderer can run; otherwise use native browser playback. |
+| `hdr_pq` | Request HLG → PQ explicitly; preserve the coded signal and convert decoded pixels. |
+| `sdr` | Preserve source signalling and request SDR presentation on the native video element with `dynamic-range-limit: standard`. The browser performs tone mapping; on an HDR display, applying this limit requires browser support. |
+| `hdr_compare` | Left: native HLG. Right: HLG → PQ. |
+| `sdr_compare` | Left: native video. Right: the browser's conversion into an SDR sRGB canvas. |
+
+The comparison modes show opposite halves of the same picture from the same
+video element. They do not create a second decoder or rewrite HEVC or MP4
+colour signalling. The library's separate SDR diagnostic APIs are not used by
+the demo.
 
 ### Rejected metadata-only browser experiment
 
@@ -140,14 +146,13 @@ overexposure, and red/orange oversaturation. This proves that metadata-only
 reinterpretation is not a usable HLG-to-SDR path for this real programme.
 
 The rejected standalone mode must not be exposed in the browser demo or
-selected by the automatic policy. The split `on_compare` diagnostic may retain
-the uncorrected half only to make the failure visible beside the LUT result.
+selected by the automatic policy.
 Real HLG must either retain native HLG signalling for a capable browser/display
 path or undergo pixel-domain tone and gamut mapping.
 
 ### Browser tone-mapping performance contract
 
-The demo's explicit HLG → PQ mode leaves HEVC and MP4 signalling in the
+The demo's HLG → PQ renderer leaves HEVC and MP4 signalling in the
 source HLG format. It applies the inverse HLG transfer to decoded BT.2020 RGB,
 adjusts it with a luminance-dependent gain, and encodes it as ST 2084 PQ with a
 1000 cd/m² target peak. The WebGL2 path disables browser
@@ -165,8 +170,7 @@ The mode requires WebGL2 with an `RGBA16F` drawing buffer and
 `CanvasHDR` enabled). The browser and OS still own the physical output;
 the mode neither forces HDMI HDR10 nor creates a PQ file. Acceptance is
 unchanged source CICP and a rendered PQ ramp matching the transfer curve,
-not simply a visible picture or an HDR capability flag. Existing SDR modes
-are unchanged.
+not simply a visible picture or an HDR capability flag.
 
 The WebGPU renderer uploads the generated RGB cube into a native 3D texture and
 uses one hardware-trilinear LUT sampling operation per output pixel. It must

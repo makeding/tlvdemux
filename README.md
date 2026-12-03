@@ -432,11 +432,11 @@ Native-control target frames observed after `video.seeking` becomes true cannot
 replace that snapshot. In particular, a seek near `44s` in `rain.tlv` must not
 expose a damaged preferred GOP while the UI still says it is checking the A/V
 pair; the cover is released only after the exact matched fallback landing.
-When HLG-to-SDR rendering is active, that slot is driven only by a completed SDR
-canvas presentation, never by an independently timed raw-video callback. It
+When a demo output canvas is active, the slot snapshots that presentation on
+demand, rather than copying every frame in a raw-video callback. It
 covers the complete picture plane while the seek is pending, including the area
 normally reserved for native controls, so a newer raw frame cannot appear below
-an older filtered frame. After an exact landing, the SDR renderer must present
+an older filtered frame. After an exact landing, the output renderer must present
 the landed frame before the cover is released; paused seeks obey the same rule.
 
 No usable RAP, EOF, disjoint committed/buffered A/V, missing native damage
@@ -878,8 +878,7 @@ python3 scripts/compare_qvc_color.py --tlvdemux ./build/tlvdemux \
   --bs-mode current-sdr
 ```
 
-To measure the same `1/13/9` carrier and prototype LUT as the browser demo,
-select `prototype-sdr`.
+To measure the `1/13/9` carrier and prototype LUT, select `prototype-sdr`.
 
 ```sh
 python3 scripts/compare_qvc_color.py --tlvdemux ./build/tlvdemux \

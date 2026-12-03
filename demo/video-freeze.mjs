@@ -4,15 +4,15 @@
  * state change, so seeking never rebuilds the media-plane geometry.
  */
 export function createVideoFreeze({video, canvas, renderedFrameSource = null,
-                                    hdrRenderedFrameSource = null}) {
+                                    onDemandFrameSource = null}) {
   const context = canvas.getContext('2d', {alpha: false});
   let active = false;
   let hasFrame = false;
   let frameRequest = null;
   let pendingReleaseTarget = null;
   let latestRenderedMediaTime = null;
-  const renderedSource = () => hdrRenderedFrameSource?.hasActivePresentation
-    ? hdrRenderedFrameSource : renderedFrameSource;
+  const renderedSource = () => onDemandFrameSource?.hasActivePresentation
+    ? onDemandFrameSource : renderedFrameSource;
 
   const remember = (source, seekingSnapshot = false) => {
     // `video.seeking` becomes true as soon as native controls change the
@@ -23,7 +23,13 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null,
       if (context && video.readyState >= 2 && width > 0 && height > 0) {
         canvas.width = width;
         canvas.height = height;
-        context.drawImage(source, 0, 0, width, height);
+        if (seekingSnapshot && onDemandFrameSource.isComparison) {
+          const left = Math.floor(width / 2), right = width - left;
+          context.drawImage(video, 0, 0, width, height);
+          context.drawImage(source, left, 0, right, height, left, 0, right, height);
+        } else {
+          context.drawImage(source, 0, 0, width, height);
+        }
         hasFrame = true;
       }
     }
@@ -34,7 +40,7 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null,
   const onRenderedFrame = ({source, mediaTime}) => {
     if (Number.isFinite(mediaTime)) latestRenderedMediaTime = mediaTime;
     if (!active) {
-      if (source !== hdrRenderedFrameSource?.activeCanvas) remember(source);
+      if (source !== onDemandFrameSource?.activeCanvas) remember(source);
       return;
     }
     if (pendingReleaseTarget === null || video.seeking ||
@@ -44,7 +50,7 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null,
     active = false;
     pendingReleaseTarget = null;
   };
-  const forgetRenderedFrames = [renderedFrameSource, hdrRenderedFrameSource]
+  const forgetRenderedFrames = [renderedFrameSource, onDemandFrameSource]
     .map(renderer => renderer?.onRenderedFrame?.(onRenderedFrame));
   const requestFrame = () => {
     if (typeof video.requestVideoFrameCallback !== 'function') return;
@@ -59,8 +65,8 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null,
     capture() {
       if (active) return true;
       pendingReleaseTarget = null;
-      const hdr = hdrRenderedFrameSource?.activeCanvas;
-      if (hdr) remember(hdr, true);
+      const output = onDemandFrameSource?.activeCanvas;
+      if (output) remember(output, true);
       if (!hasFrame) {
         const renderer = renderedSource();
         const rendered = renderer?.activeCanvas;
