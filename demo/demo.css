@@ -157,6 +157,19 @@ h2 { font-size: 15px; }
   background: transparent;
 }
 
+.hlg-pq-canvas {
+  object-fit: contain;
+  clip-path: none;
+}
+
+.broadcast-media-plane:is(:hover, :focus-within) .hlg-pq-canvas {
+  clip-path: inset(0 0 42px);
+}
+
+.broadcast-media-plane:has(.hlg-pq-canvas:not([hidden])) video::-webkit-media-controls-panel {
+  background: #080b09;
+}
+
 #broadcastFrame {
   position: absolute;
   z-index: 1;

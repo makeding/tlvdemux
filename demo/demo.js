@@ -1,5 +1,6 @@
 import { DataBroadcastController } from './data-broadcast.js?v=webkit-canvas-plane-v4';
 import { HlgSdrRenderer } from '../hlg-sdr-renderer.mjs?v=seek-frame-sync-v1';
+import { HlgPqRenderer } from './hlg-pq-renderer.mjs';
 import {
   automaticLayerSwitchEnabled,
   audioTrackChoices,
@@ -33,7 +34,7 @@ import {
 } from './recorded-playback.js?v=recorded-controller-v1';
 import {createMediaElementProxy, formatBytes}
   from './media-utils.js?v=unified-av-recovery-v1';
-import {createVideoFreeze} from './video-freeze.mjs?v=sdr-seek-frame-sync-v1';
+import {createVideoFreeze} from './video-freeze.mjs?v=hlg-pq';
 import {
   RangeUnsupportedError,
   createBlobRecordedSource,
@@ -69,7 +70,7 @@ const elements = Object.fromEntries([
   'videoPacketId', 'normalButton', 'cancelButton', 'clearButton',
   'probeState', 'duration', 'videoColor', 'sourceSize', 'transferred', 'log',
   'video', 'mediaInfo', 'liveMode', 'videoTrack', 'audioTrack', 'subtitleTrack', 'subtitleOverlay',
-  'toneMappingMode', 'hlgSdrCanvas', 'hlgSdrWebGpuCanvas', 'videoFreezeCanvas',
+  'toneMappingMode', 'hlgSdrCanvas', 'hlgSdrWebGpuCanvas', 'hlgPqCanvas', 'videoFreezeCanvas',
   'playbackNotice', 'videoRecoveryStatus',
   'captionVisible', 'superimposeVisible',
   'broadcastViewport', 'broadcastVideoSurface', 'broadcastMediaPlane', 'broadcastFrame', 'dataRemote',
@@ -96,10 +97,21 @@ const hlgSdrRenderer = new HlgSdrRenderer({
     appendLog(`${backend} HLG-SDR 補正を利用できません: ${error.message || error}`),
   onBackendChange: backend => appendLog(`HLG-SDR 補正レンダラー: ${backend}`),
 });
+let pqOutputError = null;
+const hlgPqRenderer = new HlgPqRenderer({
+  video: elements.video, canvas: elements.hlgPqCanvas,
+  onError(error) {
+    pqOutputError = error;
+    appendLog(`HLG → PQ を適用できません: ${error.message}。原信号で再生します。`);
+    updateVideoColorStatus();
+  },
+  onFirstFrame: updateVideoColorStatus,
+});
 const videoFreeze = createVideoFreeze({
   video: elements.video,
   canvas: elements.videoFreezeCanvas,
   renderedFrameSource: hlgSdrRenderer,
+  hdrRenderedFrameSource: hlgPqRenderer,
 });
 
 function setHlgSdrEnabled(enabled) {
@@ -309,6 +321,7 @@ function appendLog(message) {
 }
 
 function effectiveToneMappingMode(mode = currentToneMappingMode) {
+  if (mode === 'hdr_pq') return 'off';
   if (mode !== 'auto') return mode;
   const hdrOutput = matchMedia('(video-dynamic-range: high)').matches ||
     matchMedia('(dynamic-range: high)').matches;
@@ -327,13 +340,22 @@ function updateVideoColorStatus() {
     elements.videoColor.textContent = '—';
     delete elements.videoColor.dataset.state;
     setHlgSdrEnabled(false);
+    hlgPqRenderer.setEnabled(false);
     return;
   }
   const sourceTransfer = currentVideoProperties.sourceColor?.transfer;
   const outputTransfer = currentVideoProperties.outputColor?.transfer;
   let label = '色彩情報なし';
   let state = 'unknown';
-  if (currentVideoProperties.hlgSdrPrototype) {
+  const pqRequested = currentToneMappingMode === 'hdr_pq' && sourceTransfer === 18;
+  const pqInput = pqRequested && currentVideoProperties.sourceColor.primaries === 9 &&
+    currentVideoProperties.sourceColor.matrix === 9;
+  if (pqRequested) {
+    const active = hlgPqRenderer.hasActivePresentation;
+    label = active ? 'HDR · PQ' : pqOutputError || !pqInput ?
+      'HLG · PQ 非対応（原信号）' : 'HLG → PQ（適用待ち）';
+    state = 'hdr';
+  } else if (currentVideoProperties.hlgSdrPrototype) {
     label = 'HLG-SDR 原型（左: carrier / 右: BT.2446）';
     state = 'hlg-sdr';
   } else if (currentVideoProperties.sdrInHlg ||
@@ -365,9 +387,11 @@ function updateVideoColorStatus() {
     (currentVideoProperties.hlgSdrPrototype ||
      isForcedToneMapping(effectiveMode) || currentVideoProperties.sdrInHlg);
   setHlgSdrEnabled(applyLut);
+  hlgPqRenderer.setEnabled(pqInput && outputTransfer === 18 && !pqOutputError);
 }
 
 function toneMappingModeLabel(mode) {
+  if (mode === 'hdr_pq') return 'HLG → PQ';
   if (mode === 'force') return '強制 SDR 解釈';
   if (mode === 'on_compare') return '強制比較（左: 未補正 / 右: 補正）';
   if (mode === 'prototype') return '受控原型（左: carrier / 右: BT.2446）';
@@ -375,14 +399,15 @@ function toneMappingModeLabel(mode) {
 }
 
 async function applyToneMappingMode(mode, announce = true) {
-  if (!['auto', 'force', 'on_compare', 'prototype', 'off'].includes(mode)) return;
+  if (!['auto', 'force', 'on_compare', 'prototype', 'hdr_pq', 'off'].includes(mode)) return;
+  if (mode !== currentToneMappingMode) pqOutputError = null;
   currentToneMappingMode = mode;
   const lut = mode === 'prototype' ? prototypeHlgSdrLut : currentHlgSdrLut;
-  if (lut) setHlgSdrLut(lut);
+  if (lut && mode !== 'hdr_pq') setHlgSdrLut(lut);
   if (activeDemuxer) await activeDemuxer.setMseToneMappingMode(effectiveToneMappingMode(mode));
   updateVideoColorStatus();
   if (announce) {
-    appendLog(`HLG-SDR 補正を ${toneMappingModeLabel(mode)} に変更しました` +
+    appendLog(`HLG 出力を ${toneMappingModeLabel(mode)} に変更しました` +
       (activeDemuxer ? '（次の映像 RAP から適用）' : '（次回再生から適用）'));
   }
 }
@@ -1804,7 +1829,7 @@ elements.cancelButton.addEventListener('click', stopPlayback);
 elements.clearButton.addEventListener('click', () => { elements.log.textContent = ''; });
 elements.toneMappingMode.addEventListener('change', () => {
   applyToneMappingMode(elements.toneMappingMode.value).catch(error => {
-    appendLog(`HLG-SDR 補正の変更に失敗しました: ${error.message || error}`);
+    appendLog(`HLG 出力の変更に失敗しました: ${error.message || error}`);
     elements.toneMappingMode.value = currentToneMappingMode;
   });
 });

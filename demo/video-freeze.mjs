@@ -3,18 +3,21 @@
  * its replacement A/V pair. The slot is permanent; only its pixels and hidden
  * state change, so seeking never rebuilds the media-plane geometry.
  */
-export function createVideoFreeze({video, canvas, renderedFrameSource = null}) {
+export function createVideoFreeze({video, canvas, renderedFrameSource = null,
+                                    hdrRenderedFrameSource = null}) {
   const context = canvas.getContext('2d', {alpha: false});
   let active = false;
   let hasFrame = false;
   let frameRequest = null;
   let pendingReleaseTarget = null;
   let latestRenderedMediaTime = null;
+  const renderedSource = () => hdrRenderedFrameSource?.hasActivePresentation
+    ? hdrRenderedFrameSource : renderedFrameSource;
 
-  const remember = source => {
+  const remember = (source, seekingSnapshot = false) => {
     // `video.seeking` becomes true as soon as native controls change the
     // timeline, before the JavaScript seeking listener necessarily runs.
-    if (!active && !video.seeking) {
+    if (!active && (!video.seeking || seekingSnapshot)) {
       const width = source === video ? video.videoWidth : source.width;
       const height = source === video ? video.videoHeight : source.height;
       if (context && video.readyState >= 2 && width > 0 && height > 0) {
@@ -26,23 +29,23 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null}) {
     }
   };
   const rememberRawFrame = () => {
-    if (!renderedFrameSource?.hasActivePresentation) remember(video);
+    if (!renderedSource()?.hasActivePresentation) remember(video);
   };
-  const forgetRenderedFrame = renderedFrameSource?.onRenderedFrame?.(
-    ({source, mediaTime}) => {
-      if (Number.isFinite(mediaTime)) latestRenderedMediaTime = mediaTime;
-      if (!active) {
-        remember(source);
-        return;
-      }
-      if (pendingReleaseTarget === null || video.seeking ||
-          !Number.isFinite(mediaTime) ||
-          Math.abs(mediaTime - pendingReleaseTarget) > 0.1) return;
-      canvas.hidden = true;
-      active = false;
-      pendingReleaseTarget = null;
-    },
-  ) ?? (() => {});
+  const onRenderedFrame = ({source, mediaTime}) => {
+    if (Number.isFinite(mediaTime)) latestRenderedMediaTime = mediaTime;
+    if (!active) {
+      if (source !== hdrRenderedFrameSource?.activeCanvas) remember(source);
+      return;
+    }
+    if (pendingReleaseTarget === null || video.seeking ||
+        !Number.isFinite(mediaTime) ||
+        Math.abs(mediaTime - pendingReleaseTarget) > 0.1) return;
+    canvas.hidden = true;
+    active = false;
+    pendingReleaseTarget = null;
+  };
+  const forgetRenderedFrames = [renderedFrameSource, hdrRenderedFrameSource]
+    .map(renderer => renderer?.onRenderedFrame?.(onRenderedFrame));
   const requestFrame = () => {
     if (typeof video.requestVideoFrameCallback !== 'function') return;
     frameRequest = video.requestVideoFrameCallback(() => {
@@ -56,9 +59,12 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null}) {
     capture() {
       if (active) return true;
       pendingReleaseTarget = null;
+      const hdr = hdrRenderedFrameSource?.activeCanvas;
+      if (hdr) remember(hdr, true);
       if (!hasFrame) {
-        const rendered = renderedFrameSource?.activeCanvas;
-        if (renderedFrameSource?.hasActivePresentation) {
+        const renderer = renderedSource();
+        const rendered = renderer?.activeCanvas;
+        if (renderer?.hasActivePresentation) {
           if (rendered) remember(rendered);
         } else {
           remember(video);
@@ -83,7 +89,7 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null}) {
     },
     releaseAfterPresentation(targetTimeSeconds) {
       if (!active) return;
-      if (!renderedFrameSource?.hasActivePresentation) {
+      if (!renderedSource()?.hasActivePresentation) {
         this.release();
         return;
       }
@@ -103,7 +109,7 @@ export function createVideoFreeze({video, canvas, renderedFrameSource = null}) {
       hasFrame = false;
       pendingReleaseTarget = null;
       latestRenderedMediaTime = null;
-      forgetRenderedFrame();
+      for (const forget of forgetRenderedFrames) forget?.();
     },
     get active() { return active; },
   };

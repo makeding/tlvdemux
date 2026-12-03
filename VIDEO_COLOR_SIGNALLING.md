@@ -147,6 +147,27 @@ path or undergo pixel-domain tone and gamut mapping.
 
 ### Browser tone-mapping performance contract
 
+The demo's explicit HLG → PQ mode leaves HEVC and MP4 signalling in the
+source HLG format. It applies the inverse HLG transfer to decoded BT.2020 RGB,
+adjusts it with a luminance-dependent gain, and encodes it as ST 2084 PQ with a
+1000 cd/m² target peak. The WebGL2 path disables browser
+unpack colour conversion and uploads the decoded video to a half-float
+texture. Its drawing buffer is also half-float and tagged Rec.2100 PQ.
+WebGPU external-texture import is not used for this mode because it can
+change HLG code values even when Rec.2100 HLG is requested.
+The PQ drawing buffer follows the displayed video size in device pixels,
+not the coded frame size. Recorded seek snapshots are taken on demand for
+PQ; ordinary PQ playback does not copy each frame into a 2D canvas. The
+whole image uses one transfer function when native controls are hidden.
+
+The mode requires WebGL2 with an `RGBA16F` drawing buffer and
+`drawingBufferColorSpace = 'rec2100-pq'` (for example, a Chromium build with
+`CanvasHDR` enabled). The browser and OS still own the physical output;
+the mode neither forces HDMI HDR10 nor creates a PQ file. Acceptance is
+unchanged source CICP and a rendered PQ ramp matching the transfer curve,
+not simply a visible picture or an HDR capability flag. Existing SDR modes
+are unchanged.
+
 The WebGPU renderer uploads the generated RGB cube into a native 3D texture and
 uses one hardware-trilinear LUT sampling operation per output pixel. It must
 not sample the incoming 2D atlas with two LUT operations and per-pixel slice
