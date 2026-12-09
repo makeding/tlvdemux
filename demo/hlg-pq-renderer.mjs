@@ -11,6 +11,7 @@ void main() {
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform highp sampler2D videoFrame;
+uniform bool referenceCurve;
 in vec2 uv;
 out vec4 color;
 
@@ -19,7 +20,7 @@ vec3 inverseHlg(vec3 x) {
              greaterThan(x, vec3(0.5)));
 }
 
-float luminanceGain(float y) {
+float classicLuminanceGain(float y) {
   // XCode6's inverse circular/exponential blend, expressed directly as a gain.
   const float a = 1.0 - exp(-0.5);
   float circular = (2.0 + 2.1 * y) / (3.1 + sqrt(9.61 - 4.2 * y - 4.41 * y * y));
@@ -37,7 +38,9 @@ vec3 encodePq(vec3 linear) {
 void main() {
   vec3 scene = inverseHlg(clamp(texture(videoFrame, uv).rgb, 0.0, 1.0));
   float y = dot(scene, vec3(0.2627, 0.6780, 0.0593));
-  color = vec4(encodePq(scene * luminanceGain(y)), 1.0);
+  // Reference OOTF at 1000 cd/m²: system gamma 1.2 and zero display black.
+  float gain = referenceCurve ? pow(y, 0.2) : classicLuminanceGain(y);
+  color = vec4(encodePq(scene * gain), 1.0);
 }`;
 
 function attachShader(gl, program, type, source) {
@@ -58,6 +61,7 @@ export class HlgPqRenderer {
     this.onError = onError;
     this.onFirstFrame = onFirstFrame;
     this.enabled = false;
+    this.curve = 'reference';
     this.frameRequest = null;
     this.gl = null;
     this.listeners = new Set();
@@ -74,9 +78,10 @@ export class HlgPqRenderer {
     return () => this.listeners.delete(listener);
   }
 
-  setEnabled(enabled) {
-    if (enabled === this.enabled) return;
+  setEnabled(enabled, curve = 'reference') {
+    if (enabled === this.enabled && (!enabled || curve === this.curve)) return;
     this.enabled = enabled;
+    this.curve = curve;
     if (!enabled) {
       if (this.frameRequest !== null) this.video.cancelVideoFrameCallback(this.frameRequest);
       this.frameRequest = null;
@@ -114,6 +119,7 @@ export class HlgPqRenderer {
       throw new Error(gl.getProgramInfoLog(program));
     }
     gl.useProgram(program);
+    this.referenceCurve = gl.getUniformLocation(program, 'referenceCurve');
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -146,6 +152,7 @@ export class HlgPqRenderer {
         this.bufferConfigured = true;
       }
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, video);
+      gl.uniform1i(this.referenceCurve, this.curve === 'reference' ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       const first = canvas.hidden;
       if (first || resized) {

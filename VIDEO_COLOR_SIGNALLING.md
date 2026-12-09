@@ -125,16 +125,28 @@ The demo exposes these output policies:
 
 | Policy | Behaviour |
 | --- | --- |
-| `auto` | Default. Preserve source signalling. Prefer HLG → PQ on an HDR display when the PQ renderer can run; otherwise use native browser playback. |
+| `auto` | Default. Preserve source signalling and prefer native playback when the video plane reports HDR. Use reference HLG → PQ when the video plane is explicitly SDR but the graphics plane reports HDR and PQ canvas is available. When only the general HDR query is available, leave rendering to the browser. Otherwise use browser SDR presentation. |
 | `hdr_pq` | Request HLG → PQ explicitly; preserve the coded signal and convert decoded pixels. |
 | `sdr` | Preserve source signalling and request SDR presentation on the native video element with `dynamic-range-limit: standard`. The browser performs tone mapping; on an HDR display, applying this limit requires browser support. |
 | `hdr_compare` | Left: native HLG. Right: HLG → PQ. |
 | `sdr_compare` | Left: native video. Right: the browser's conversion into an SDR sRGB canvas. |
+| `off` | Play the original signal through the browser, with no PQ conversion, SDR limit, or comparison canvas. |
+
+The demo restores the last selected output mode on reload. Auto is the initial
+mode when there is no saved selection.
 
 The comparison modes show opposite halves of the same picture from the same
 video element. They do not create a second decoder or rewrite HEVC or MP4
 colour signalling. The library's separate SDR diagnostic APIs are not used by
 the demo.
+
+Manual PQ output and HDR comparison share a curve selector. **Reference** uses
+the BT.2100 HLG display transform at the 1000 cd/m² reference peak with zero
+reference black (system gamma 1.2), then encodes the same display light as PQ.
+**Classic** keeps the original alternative luminance curve and peak. Reference
+is the default and is the only curve selected by Auto. These are reference
+transforms, not calibration to the monitor: CSS media queries report range
+capabilities, not EDID, exact peak luminance, or HLG/PQ sink support.
 
 ### Rejected metadata-only browser experiment
 
@@ -154,8 +166,8 @@ path or undergo pixel-domain tone and gamut mapping.
 
 The demo's HLG → PQ renderer leaves HEVC and MP4 signalling in the
 source HLG format. It applies the inverse HLG transfer to decoded BT.2020 RGB,
-adjusts it with a luminance-dependent gain, and encodes it as ST 2084 PQ with a
-1000 cd/m² target peak. The WebGL2 path disables browser
+applies the selected luminance curve, and encodes it as ST 2084 PQ with a
+1000 cd/m² reference peak. The WebGL2 path disables browser
 unpack colour conversion and uploads the decoded video to a half-float
 texture. Its drawing buffer is also half-float and tagged Rec.2100 PQ.
 WebGPU external-texture import is not used for this mode because it can

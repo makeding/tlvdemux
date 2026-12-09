@@ -118,6 +118,14 @@
           <option value="sdr">SDR（ブラウザー）</option>
           <option value="hdr_compare">HDR 比較（左: 原信号 / 右: PQ）</option>
           <option value="sdr_compare">SDR 比較（左: 原信号 / 右: SDR）</option>
+          <option value="off">オフ（原信号）</option>
+        </select>
+      </label>
+      <label>
+        PQ 変換カーブ
+        <select id="pqCurve" disabled>
+          <option value="reference" selected>BT.2100（明るさを維持）</option>
+          <option value="classic">従来カーブ</option>
         </select>
       </label>
       <label>
@@ -184,6 +192,6 @@
   </main>
 
   <script src="/libaribhtml5/libaribhtml5.js"></script>
-  <script type="module" src="demo.js?v=hdr-comparison"></script>
+  <script type="module" src="demo.js?v=video-output-preference"></script>
 </body>
 </html>

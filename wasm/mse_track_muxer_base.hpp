@@ -106,6 +106,16 @@ public:
     void init(const std::string& type, const Mp4Track& track) {
         if (!enabled_) return;
         if (mode_ == tlvdemux::MseOutputMode::Multiplexed) {
+            const auto previous = tracks_.find(type);
+            if (previous != tracks_.end()) {
+                const auto& old = previous->second;
+                if (old.id != track.id || old.timescale != track.timescale ||
+                    old.width != track.width || old.height != track.height ||
+                    old.sample_rate != track.sample_rate || old.channels != track.channels ||
+                    old.codec != track.codec || old.config != track.config) {
+                    multiplexed_init_emitted_ = false;
+                }
+            }
             tracks_[type] = track;
             emit_multiplexed_init();
             return;

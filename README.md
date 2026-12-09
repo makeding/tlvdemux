@@ -24,7 +24,7 @@ ctest --test-dir build --output-on-failure
 
 `libaribtlv` owns the protocol and Zlib dependency. By default CMake fetches its
 HTTPS repository at the pinned revision
-`6ecf9e3b1a8fd95563bc5071213b67b936ea01b3`. Point
+`0e6aa94b17e7df728b9dfae31e39e81652f0491a`. Point
 `TLVDEMUX_LIBARIBTLV_SOURCE_DIR` at a local checkout for offline development, or
 set `TLVDEMUX_USE_SYSTEM_LIBARIBTLV=ON` and add an installed package prefix to
 `CMAKE_PREFIX_PATH`. The local source directory takes precedence over both.
@@ -804,6 +804,11 @@ automatic first-track selection is not the desired programme. Both video and
 audio codec configuration must arrive before output begins. `-f mp4` is
 recommended because a pipe has no filename extension and the broadcast may
 take time to deliver its initialization data.
+
+On Unix, `--audio-control-fd FD` accepts native-endian 16-bit audio packet IDs
+over a connected datagram socket. The same ID is returned once the
+requested track is available and has been switched at an audio frame boundary.
+The socket remains owned by the caller.
 
 For video-only consumers such as thumbnail extraction, `--video-only` emits a
 single-track fragmented MP4 without waiting for or remuxing audio:

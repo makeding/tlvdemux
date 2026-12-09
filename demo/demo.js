@@ -1,5 +1,5 @@
 import { DataBroadcastController } from './data-broadcast.js?v=webkit-canvas-plane-v4';
-import { HlgPqRenderer } from './hlg-pq-renderer.mjs?v=hdr-comparison';
+import { HlgPqRenderer } from './hlg-pq-renderer.mjs?v=pq-curves';
 import {createBrowserSdrComparison} from './video-output-canvas.mjs';
 import {
   automaticLayerSwitchEnabled,
@@ -62,6 +62,7 @@ const DEFAULT_PLAYBACK_RATE = 2;
 const LIVE_PLAYBACK_RATE = 1;
 const SHORT_RECORDING_THRESHOLD_SECONDS = 60;
 const URL_STORAGE_KEY = 'tlvdemux.demo.httpUrl';
+const OUTPUT_MODE_STORAGE_KEY = 'tlvdemux.demo.videoOutputMode';
 const AUDIO_STORAGE_KEY = 'tlvdemux.demo.audioPacketId';
 const SUBTITLE_STORAGE_KEY = 'tlvdemux.demo.subtitlePacketId';
 const EXPOSE_DEBUG_QUEUES = new URLSearchParams(location.search).has('tlvdemuxDebug');
@@ -70,7 +71,7 @@ const elements = Object.fromEntries([
   'videoPacketId', 'normalButton', 'cancelButton', 'clearButton',
   'probeState', 'duration', 'videoColor', 'sourceSize', 'transferred', 'log',
   'video', 'mediaInfo', 'liveMode', 'videoTrack', 'audioTrack', 'subtitleTrack', 'subtitleOverlay',
-  'toneMappingMode', 'browserSdrCompareCanvas', 'hlgPqCanvas', 'videoFreezeCanvas',
+  'toneMappingMode', 'pqCurve', 'browserSdrCompareCanvas', 'hlgPqCanvas', 'videoFreezeCanvas',
   'playbackNotice', 'videoRecoveryStatus',
   'captionVisible', 'superimposeVisible',
   'broadcastViewport', 'broadcastVideoSurface', 'broadcastMediaPlane', 'broadcastFrame', 'dataRemote',
@@ -155,9 +156,9 @@ let knownVideoTracks = new Map();
 let currentVideoPresentationHint = null;
 let currentVideoProperties = null;
 let currentToneMappingMode = elements.toneMappingMode.value;
-const hdrDisplayQueries = ['video-dynamic-range', 'dynamic-range']
-  .map(feature => matchMedia(`(${feature}: high)`));
-const hasHdrDisplay = () => hdrDisplayQueries.some(query => query.matches);
+const videoHdr = matchMedia('(video-dynamic-range: high)');
+const videoRangeKnown = matchMedia('(video-dynamic-range: standard)');
+const graphicsHdr = matchMedia('(dynamic-range: high)');
 let knownAudioTracks = new Map();
 let selectedSubtitlePacketId = null;
 let preferredSubtitlePacketId = null;
@@ -172,6 +173,11 @@ elements.video.playbackRate = DEFAULT_PLAYBACK_RATE;
 try {
   const savedUrl = localStorage.getItem(URL_STORAGE_KEY);
   if (savedUrl !== null) elements.urlInput.value = savedUrl;
+  const savedOutputMode = localStorage.getItem(OUTPUT_MODE_STORAGE_KEY);
+  if ([...elements.toneMappingMode.options].some(option => option.value === savedOutputMode)) {
+    elements.toneMappingMode.value = savedOutputMode;
+    currentToneMappingMode = savedOutputMode;
+  }
   const savedAudio = localStorage.getItem(AUDIO_STORAGE_KEY);
   if (savedAudio !== null && /^\d+$/.test(savedAudio)) preferredAudioPacketId = Number(savedAudio);
   const savedSubtitle = localStorage.getItem(SUBTITLE_STORAGE_KEY);
@@ -328,6 +334,8 @@ function updateVideoColorStatus() {
   const browserSdr = currentToneMappingMode === 'sdr';
   const comparePq = currentToneMappingMode === 'hdr_compare';
   const compareSdr = currentToneMappingMode === 'sdr_compare';
+  const manualPq = currentToneMappingMode === 'hdr_pq' || comparePq;
+  elements.pqCurve.disabled = !manualPq;
   elements.video.classList.toggle('browser-sdr', browserSdr);
   elements.hlgPqCanvas.classList.toggle('compare-output', comparePq);
   if (!currentVideoProperties) {
@@ -343,11 +351,13 @@ function updateVideoColorStatus() {
   let label = '色彩情報なし';
   let state = 'unknown';
   const auto = currentToneMappingMode === 'auto';
+  const nativeHdr = videoHdr.matches || (graphicsHdr.matches && !videoRangeKnown.matches);
   const pqInput = transfer === 18 && color.primaries === 9 && color.matrix === 9;
-  const pqRequested = transfer === 18 && (currentToneMappingMode === 'hdr_pq' || comparePq ||
-    (auto && hasHdrDisplay() && pqInput && !pqOutputError));
-  if (browserSdr || (auto && !hasHdrDisplay() && hdrSource)) {
-    label = browserSdr && hasHdrDisplay() && !CSS.supports('dynamic-range-limit', 'standard') ?
+  const pqRequested = transfer === 18 && (manualPq ||
+    (auto && !nativeHdr && graphicsHdr.matches && pqInput && !pqOutputError));
+  if (browserSdr || (auto && !nativeHdr && !pqRequested && hdrSource)) {
+    label = browserSdr && (videoHdr.matches || graphicsHdr.matches) &&
+      !CSS.supports('dynamic-range-limit', 'standard') ?
       'SDR 制限非対応（原信号）' : 'SDR（ブラウザー）';
     state = 'sdr';
   } else if (compareSdr && hdrSource) {
@@ -363,18 +373,22 @@ function updateVideoColorStatus() {
     label = 'HDR · PQ';
     state = 'hdr';
   } else if (transfer === 18) {
-    label = currentVideoPresentationHint === 'hdr' ? 'HDR · HLG' : 'HLG（判定不能）';
-    state = currentVideoPresentationHint === 'hdr' ? 'hdr' : 'hlg-unknown';
+    const hdr = (auto && nativeHdr) || currentVideoPresentationHint === 'hdr';
+    label = hdr ? 'HDR · HLG（原信号）' : 'HLG（判定不能）';
+    state = hdr ? 'hdr' : 'hlg-unknown';
   } else if (transfer === 1 || transfer === 11 || transfer === 14) {
     label = 'SDR';
     state = 'sdr';
   }
   elements.videoColor.textContent = label;
   elements.videoColor.dataset.state = state;
-  hlgPqRenderer.setEnabled(pqRequested && pqInput && !pqOutputError);
+  hlgPqRenderer.setEnabled(pqRequested && pqInput && !pqOutputError,
+    manualPq ? elements.pqCurve.value : 'reference');
   sdrComparison.setEnabled(compareSdr && hdrSource && !sdrComparisonError);
 }
-for (const query of hdrDisplayQueries) query.addEventListener('change', updateVideoColorStatus);
+for (const query of [videoHdr, videoRangeKnown, graphicsHdr]) {
+  query.addEventListener('change', updateVideoColorStatus);
+}
 
 function mediaErrorMessage(error = elements.video.error) {
   if (!error) return null;
@@ -1789,7 +1803,10 @@ elements.toneMappingMode.addEventListener('change', () => {
   currentToneMappingMode = elements.toneMappingMode.value;
   pqOutputError = sdrComparisonError = null;
   updateVideoColorStatus();
+  try { localStorage.setItem(OUTPUT_MODE_STORAGE_KEY, currentToneMappingMode); }
+  catch (_) { /* Keep the demo usable when storage is unavailable. */ }
 });
+elements.pqCurve.addEventListener('change', updateVideoColorStatus);
 elements.videoTrack.addEventListener('change', () => {
   const value = elements.videoTrack.value;
   if (!activeVideoSelectionMode) return;
