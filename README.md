@@ -809,6 +809,8 @@ On Unix, `--audio-control-fd FD` accepts native-endian 16-bit audio packet IDs
 over a connected datagram socket. The same ID is returned once the
 requested track is available and has been switched at an audio frame boundary.
 The socket remains owned by the caller.
+Use `--live` for a live stream to suppress replayed audio and video access units;
+ordinary file conversion preserves the input timeline unchanged.
 
 For video-only consumers such as thumbnail extraction, `--video-only` emits a
 single-track fragmented MP4 without waiting for or remuxing audio:

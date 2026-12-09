@@ -32,10 +32,11 @@ class PipeSink final : public aribtlv::Sink, public tlvdemux::MseSink {
 public:
     PipeSink(std::optional<std::uint16_t> video_packet_id,
              std::optional<std::uint16_t> audio_packet_id, const bool video_only,
-             const bool sdr_in_hlg, const bool hlg_sdr_prototype, int audio_control_fd)
+             const bool sdr_in_hlg, const bool hlg_sdr_prototype, int audio_control_fd,
+             const bool live)
         : video_packet_id_(video_packet_id), audio_packet_id_(audio_packet_id),
           video_only_(video_only), sdr_in_hlg_(sdr_in_hlg),
-          hlg_sdr_prototype_(hlg_sdr_prototype), audio_control_fd_(audio_control_fd),
+          hlg_sdr_prototype_(hlg_sdr_prototype), audio_control_fd_(audio_control_fd), live_(live),
           remuxer_(*this, {0, video_only ? tlvdemux::MseOutputMode::SeparateTracks
                                         : tlvdemux::MseOutputMode::Multiplexed}) {}
 
@@ -60,6 +61,22 @@ public:
     }
 
     void onAccessUnit(aribtlv::AccessUnit&& unit) override {
+        if (live_ && !unit.data.empty() &&
+            (unit.codec == aribtlv::Codec::Hevc || unit.codec == aribtlv::Codec::AacLatm)) {
+            Identity id{};
+            id.track = unit.track_id;
+            id.codec = unit.codec;
+            id.pts = unit.pts.value;
+            id.timescale = unit.pts.timescale;
+            id.size = unit.data.size();
+            for (std::size_t i = 0; i < id.sample.size(); ++i)
+                id.sample[i] = unit.data[(unit.data.size() - 1) * i / (id.sample.size() - 1)];
+            for (const auto& prior : recent_)
+                if (prior && prior->track == id.track && prior->pts == id.pts &&
+                    prior->timescale == id.timescale && prior->size == id.size &&
+                    prior->sample == id.sample) return;
+            recent_[recent_next_++ % recent_.size()] = id;
+        }
         remuxer_.push(unit);
         if (unit.codec == aribtlv::Codec::AacLatm && unit.pts.timescale &&
             unit.track_id == audio_track_)
@@ -69,6 +86,8 @@ public:
             if (target != audio_tracks_.end() &&
                 remuxer_.switchAudioTrack(target->second, *last_audio_pts_)) {
                 audio_track_ = target->second;
+                for (auto& prior : recent_)
+                    if (prior && prior->codec == aribtlv::Codec::AacLatm) prior.reset();
 #ifndef _WIN32
                 const std::uint16_t ack = *pending_audio_;
                 if (::write(audio_control_fd_, &ack, sizeof(ack)) != sizeof(ack))
@@ -119,6 +138,14 @@ public:
     }
 
 private:
+    struct Identity {
+        std::uint64_t track;
+        aribtlv::Codec codec;
+        std::int64_t pts;
+        std::uint32_t timescale;
+        std::size_t size;
+        std::array<std::uint8_t, 16> sample;
+    };
     static void write(const std::vector<std::uint8_t>& data) {
         errno = 0;
         std::cout.write(reinterpret_cast<const char*>(data.data()),
@@ -136,6 +163,9 @@ private:
     std::optional<std::uint64_t> video_track_;
     std::optional<std::uint64_t> audio_track_;
     int audio_control_fd_;
+    bool live_;
+    std::array<std::optional<Identity>, 512> recent_{};
+    std::size_t recent_next_ = 0;
     std::map<std::uint16_t, std::uint64_t> audio_tracks_;
     std::optional<std::uint16_t> pending_audio_;
     std::optional<std::int64_t> last_audio_pts_;
@@ -152,7 +182,7 @@ std::uint16_t packet_id(const std::string& value) {
 void usage() {
     std::cerr << "usage: tlvdemux pipe [--video-only] [--sdr-in-hlg]"
                  " [--hlg-sdr-prototype] [--service ID]"
-                 " [--video-packet-id ID] [--audio-packet-id ID] [--audio-control-fd FD] INPUT|-\n";
+                 " [--video-packet-id ID] [--audio-packet-id ID] [--audio-control-fd FD] [--live] INPUT|-\n";
 }
 
 } // namespace
@@ -166,6 +196,7 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
         bool sdr_in_hlg = false;
         bool hlg_sdr_prototype = false;
         int audio_control_fd = -1;
+        bool live = false;
         std::string input_path;
         for (int index = 1; index < argc; ++index) {
             const std::string argument = argv[index];
@@ -177,6 +208,8 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
             };
             if (argument == "--video-only") {
                 video_only = true;
+            } else if (argument == "--live") {
+                live = true;
             } else if (argument == "--sdr-in-hlg") {
                 sdr_in_hlg = true;
             } else if (argument == "--hlg-sdr-prototype") {
@@ -240,7 +273,7 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
 #endif
 
         PipeSink sink(video_packet_id, audio_packet_id, video_only, sdr_in_hlg,
-                      hlg_sdr_prototype, audio_control_fd);
+                      hlg_sdr_prototype, audio_control_fd, live);
         aribtlv::Demuxer demuxer(sink);
         demuxer.selectService(service);
 
