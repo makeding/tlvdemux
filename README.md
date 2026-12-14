@@ -797,6 +797,11 @@ plugin registers `tlv://`; load it with `--script` and open a recording as
 The mpv input indexes the recording before playback and regenerates media from
 the beginning when a byte seek requires data outside the current output chunk.
 
+```sh
+VLC_PLUGIN_PATH="$PWD/build" vlc recording.tlv
+mpv --script="$PWD/build/tlvdemux-mpv.so" "tlv://$PWD/recording.tlv"
+```
+
 `tlvdemux pipe` remuxes the first matching HEVC video and AAC-LATM audio tracks
 to a non-seekable fragmented MP4 stream on stdout. Diagnostics are written only
 to stderr, so the output can be connected directly to FFmpeg:

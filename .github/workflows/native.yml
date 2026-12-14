@@ -39,12 +39,28 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
+      - name: Check out VLC plugin headers
+        uses: actions/checkout@v6
+        with:
+          repository: videolan/vlc
+          ref: '3.0.23'
+          path: build/_deps/vlc-headers
+          sparse-checkout: include
+
+      - name: Check out mpv plugin headers
+        uses: actions/checkout@v6
+        with:
+          repository: mpv-player/mpv
+          ref: 'v0.42.0'
+          path: build/_deps/mpv-headers
+          sparse-checkout: include
+
       - name: Install Linux dependencies
         if: matrix.os == 'linux'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y ninja-build zlib1g-dev
+          sudo apt-get install --no-install-recommends -y ninja-build zlib1g-dev libvlccore-dev
 
       - name: Install macOS dependencies
         if: matrix.os == 'macos'
@@ -56,6 +72,8 @@ jobs:
         shell: bash
         run: |
           vcpkg install "zlib:${{ matrix.vcpkg_triplet }}" --triplet "${{ matrix.vcpkg_triplet }}"
+          curl -fL -o build/_deps/vlc-sdk.7z https://get.videolan.org/vlc/3.0.23/win64/vlc-3.0.23-win64.7z
+          7z x -y -obuild/_deps build/_deps/vlc-sdk.7z 'vlc-3.0.23/sdk/lib/libvlccore.lib'
 
       - name: Configure
         shell: bash
@@ -66,11 +84,21 @@ jobs:
             -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DBUILD_SHARED_LIBS=OFF
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
             -DBUILD_TESTING=ON
             -DZLIB_USE_STATIC_LIBS=ON
             -DTLVDEMUX_BUILD_TOOLS=ON
             -DTLVDEMUX_BUILD_WASM_BINDINGS=OFF
+            -DTLVDEMUX_BUILD_MPV_PLUGIN=ON
+            -DTLVDEMUX_BUILD_VLC_PLUGIN=ON
             -DTLVDEMUX_LIBARIBTLV_SOURCE_DIR=
+          )
+
+          root="$PWD"
+          if [[ "${{ matrix.os }}" == windows ]]; then root="$(cygpath -m "$root")"; fi
+          cmake_args+=(
+            "-DTLVDEMUX_MPV_INCLUDE_DIR=${root}/build/_deps/mpv-headers/include"
+            "-DTLVDEMUX_VLC_INCLUDE_DIR=${root}/build/_deps/vlc-headers/include"
           )
 
           if [[ "${{ matrix.os }}" == windows ]]; then
@@ -79,10 +107,13 @@ jobs:
               "-DCMAKE_TOOLCHAIN_FILE=${vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
               "-DVCPKG_TARGET_TRIPLET=${{ matrix.vcpkg_triplet }}"
               "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++ -mconsole"
+              "-DCMAKE_MODULE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++"
+              "-DTLVDEMUX_VLC_CORE_LIBRARY=${root}/build/_deps/vlc-3.0.23/sdk/lib/libvlccore.lib"
             )
           elif [[ "${{ matrix.os }}" == linux ]]; then
             cmake_args+=(
               "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++"
+              "-DTLVDEMUX_VLC_CORE_LIBRARY=$(pkg-config --variable=libdir vlc-plugin)/libvlccore.so"
             )
           elif [[ "${{ matrix.os }}" == macos ]]; then
             zlib_root="$(brew --prefix zlib)"
@@ -135,6 +166,25 @@ jobs:
         with:
           name: tlvdemux-${{ matrix.name }}
           path: ${{ runner.temp }}/tlvdemux-${{ matrix.name }}*
+          if-no-files-found: error
+
+      - name: Package player plugins
+        shell: bash
+        run: |
+          cd build
+          if [[ "${{ matrix.os }}" == windows ]]; then
+            cmake -E tar cf "${RUNNER_TEMP}/tlvdemux-plugins-${{ matrix.name }}.zip" --format=zip libtlvdemux_plugin.dll tlvdemux-mpv.dll
+          elif [[ "${{ matrix.os }}" == macos ]]; then
+            cmake -E tar cf "${RUNNER_TEMP}/tlvdemux-plugins-${{ matrix.name }}.zip" --format=zip libtlvdemux_plugin.dylib tlvdemux-mpv.so
+          else
+            cmake -E tar cf "${RUNNER_TEMP}/tlvdemux-plugins-${{ matrix.name }}.zip" --format=zip libtlvdemux_plugin.so tlvdemux-mpv.so
+          fi
+
+      - name: Upload player plugins
+        uses: actions/upload-artifact@v6
+        with:
+          name: tlvdemux-plugins-${{ matrix.name }}
+          path: ${{ runner.temp }}/tlvdemux-plugins-${{ matrix.name }}.zip
           if-no-files-found: error
 
   release:
