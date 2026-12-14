@@ -99,6 +99,15 @@ target_include_directories(tlvdemux
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+function(tlvdemux_link_player_plugin target)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_SHARED_LIBS AND ZLIB_USE_STATIC_LIBS)
+        # Distribution libz.a need not be PIC. Keep it for standalone tools,
+        # but resolve the plugin's zlib symbols against the system shared lib.
+        target_link_libraries(${target} PRIVATE "-Wl,--no-as-needed" z "-Wl,--as-needed")
+    endif()
+    target_link_libraries(${target} PRIVATE tlvdemux::tlvdemux)
+endfunction()
+
 if(TLVDEMUX_BUILD_VLC_PLUGIN)
     add_library(tlvdemux-vlc MODULE plugins/vlc/demux.cpp)
     target_compile_features(tlvdemux-vlc PRIVATE cxx_std_20)
@@ -106,7 +115,8 @@ if(TLVDEMUX_BUILD_VLC_PLUGIN)
         ${TLVDEMUX_VLC_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(tlvdemux-vlc PRIVATE
         __PLUGIN__ MODULE_STRING="tlvdemux")
-    target_link_libraries(tlvdemux-vlc PRIVATE tlvdemux::tlvdemux ${TLVDEMUX_VLC_CORE_LIBRARY})
+    tlvdemux_link_player_plugin(tlvdemux-vlc)
+    target_link_libraries(tlvdemux-vlc PRIVATE ${TLVDEMUX_VLC_CORE_LIBRARY})
     if(APPLE AND NOT TLVDEMUX_VLC_CORE_LIBRARY)
         target_link_options(tlvdemux-vlc PRIVATE "-undefined" "dynamic_lookup")
     endif()
@@ -122,7 +132,7 @@ if(TLVDEMUX_BUILD_MPV_PLUGIN)
     target_compile_features(tlvdemux-mpv PRIVATE cxx_std_20)
     target_include_directories(tlvdemux-mpv PRIVATE ${TLVDEMUX_MPV_INCLUDE_DIR})
     target_compile_definitions(tlvdemux-mpv PRIVATE MPV_CPLUGIN_DYNAMIC_SYM)
-    target_link_libraries(tlvdemux-mpv PRIVATE tlvdemux::tlvdemux)
+    tlvdemux_link_player_plugin(tlvdemux-mpv)
     set_target_properties(tlvdemux-mpv PROPERTIES PREFIX "" OUTPUT_NAME "tlvdemux-mpv")
     install(TARGETS tlvdemux-mpv LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/mpv/scripts)
 endif()
