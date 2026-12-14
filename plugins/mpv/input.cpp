@@ -2,6 +2,7 @@
 #include <mpv/stream_cb.h>
 #include <aribtlv/demuxer.hpp>
 #include <tlvdemux/mse_remuxer.hpp>
+#include "../recording_entry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,20 +56,23 @@ Bytes box(const char *name, Bytes body) {
 
 class Producer final : public aribtlv::Sink, public tlvdemux::MseSink {
 public:
-    explicit Producer(const std::string &path)
-        : input(path, std::ios::binary), reader(*this),
+    Producer(const std::string &path, tlvdemux::plugins::RecordingEntry selected)
+        : selected(selected), input(path, std::ios::binary), reader(*this),
           muxer(*this, {0, tlvdemux::MseOutputMode::Multiplexed}) {
         if (!input) throw std::runtime_error("cannot open recording");
+        reader.selectService(selected.context_id);
     }
     void onService(const aribtlv::ServiceInfo &) override {}
     void onError(const aribtlv::Error &error) override {
         if (!error.recoverable) throw std::runtime_error(error.message);
     }
     void onTrack(const aribtlv::TrackInfo &track) override {
-        if (track.kind == aribtlv::TrackKind::Video && !video) {
+        if (track.kind == aribtlv::TrackKind::Video && !video &&
+            track.packet_id == selected.video_packet_id) {
             video = track.track_id;
             muxer.selectTrack(track.kind, video);
-        } else if (track.kind == aribtlv::TrackKind::Audio && !audio) {
+        } else if (track.kind == aribtlv::TrackKind::Audio && !audio &&
+                   track.packet_id == selected.audio_packet_id) {
             audio = track.track_id;
             muxer.selectTrack(track.kind, audio);
         }
@@ -95,6 +99,7 @@ public:
         return chunk;
     }
 private:
+    tlvdemux::plugins::RecordingEntry selected;
     std::ifstream input;
     aribtlv::Demuxer reader;
     tlvdemux::MseRemuxer muxer;
@@ -103,6 +108,24 @@ private:
     bool done = false;
 };
 
+tlvdemux::plugins::RecordingEntry recording_entry(const std::string &path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot open recording");
+    tlvdemux::plugins::RecordingEntrySelector selector;
+    std::array<std::uint8_t, 64 * 1024> buffer{};
+    while (!selector.ready() && input) {
+        input.read(reinterpret_cast<char *>(buffer.data()), buffer.size());
+        if (const auto count = input.gcount())
+            selector.push(buffer.data(), static_cast<std::size_t>(count));
+    }
+    if (!selector.ready()) {
+        if (!input.eof()) throw std::runtime_error("cannot read recording");
+        selector.finish();
+    }
+    if (!selector.ready()) throw std::runtime_error("recording has no playable A/V entry");
+    return selector.entry();
+}
+
 struct RandomAccess {
     std::uint64_t time, offset;
     std::uint32_t sample;
@@ -110,8 +133,8 @@ struct RandomAccess {
 
 class Recording final {
 public:
-    explicit Recording(std::string source) : path(std::move(source)) {
-        Producer scan(path);
+    explicit Recording(std::string source) : path(std::move(source)), selected(recording_entry(path)) {
+        Producer scan(path, selected);
         std::uint64_t offset = 0;
         std::int64_t duration = 0;
         std::vector<RandomAccess> entries;
@@ -179,7 +202,7 @@ public:
                 position += count; written += count; requested -= count;
             } else {
                 if (!producer || position < chunk_offset) {
-                    producer = std::make_unique<Producer>(path);
+                    producer = std::make_unique<Producer>(path, selected);
                     chunk_offset = 0;
                     chunk.clear();
                 }
@@ -205,6 +228,7 @@ public:
     std::int64_t length() const { return static_cast<std::int64_t>(size); }
 private:
     std::string path;
+    tlvdemux::plugins::RecordingEntry selected;
     Bytes init, index, chunk;
     std::unique_ptr<Producer> producer;
     std::uint64_t position = 0, size = 0, media_end = 0, chunk_offset = 0;

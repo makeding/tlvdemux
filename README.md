@@ -789,6 +789,9 @@ cannot grow memory without limit.
 ### Player plugins for recorded files
 
 Optional VLC 3 and mpv plugins let the player seek within local recordings.
+When the preferred recording layer has no usable startup entry, the plugins
+use the existing MSE startup health decision to select its matched A/V layer.
+The selected pair stays fixed for the lifetime of that player input.
 Build with `TLVDEMUX_BUILD_VLC_PLUGIN=ON` and the VLC plugin SDK include and
 core-library paths, or `TLVDEMUX_BUILD_MPV_PLUGIN=ON` and the mpv client-header
 path. The VLC module opens `.tlv` and `.mmts` recordings directly. The mpv C

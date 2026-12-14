@@ -12,6 +12,7 @@ extern "C" int poll(struct pollfd *, unsigned, int);
 #include <aribtlv/recording.hpp>
 #include "mse/hevc_parser.hpp"
 #include "mse/latm_parser.hpp"
+#include "../recording_entry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,7 +43,20 @@ public:
 
     bool index() {
         std::array<std::uint8_t, 1024 * 1024> buffer{};
+        tlvdemux::plugins::RecordingEntrySelector selector;
         ssize_t count;
+        while (!selector.ready() &&
+               (count = vlc_stream_Read(owner->s, buffer.data(), buffer.size())) > 0)
+            selector.push(buffer.data(), static_cast<std::size_t>(count));
+        if (!selector.ready()) {
+            if (count < 0) return false;
+            selector.finish();
+        }
+        if (!selector.ready()) return false;
+        selected = selector.entry();
+        reader.selectService(selected->context_id);
+        scanner = aribtlv::RecordingScanner({selected->context_id, selected->video_packet_id});
+        if (vlc_stream_Seek(owner->s, 0) != VLC_SUCCESS) return false;
         while ((count = vlc_stream_Read(owner->s, buffer.data(), buffer.size())) > 0) {
             if (!scanner.push(buffer.data(), static_cast<std::size_t>(count))) return false;
         }
@@ -61,9 +75,11 @@ public:
         if (!error.recoverable) throw std::runtime_error(error.message);
     }
     void onTrack(const aribtlv::TrackInfo &track) override {
-        if (track.kind == aribtlv::TrackKind::Video && !video_track) {
+        if (track.kind == aribtlv::TrackKind::Video && !video_track &&
+            track.packet_id == selected->video_packet_id) {
             video_track = track.track_id;
-        } else if (track.kind == aribtlv::TrackKind::Audio && !audio_track) {
+        } else if (track.kind == aribtlv::TrackKind::Audio && !audio_track &&
+                   track.packet_id == selected->audio_packet_id) {
             audio_track = track.track_id;
         }
     }
@@ -157,6 +173,7 @@ public:
     aribtlv::RecordingScanner scanner;
     aribtlv::Demuxer reader;
     tlvdemux::detail::mse::LatmParser latm;
+    std::optional<tlvdemux::plugins::RecordingEntry> selected;
     std::array<std::vector<std::uint8_t>, 3> parameter_sets;
     std::vector<std::uint8_t> video_config;
     bool configuration_pending = false;
