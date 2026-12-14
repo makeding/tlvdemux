@@ -786,6 +786,17 @@ cannot grow memory without limit.
 
 ## Pipe into FFmpeg
 
+### Player plugins for recorded files
+
+Optional VLC 3 and mpv plugins let the player seek within local recordings.
+Build with `TLVDEMUX_BUILD_VLC_PLUGIN=ON` and the VLC plugin SDK include and
+core-library paths, or `TLVDEMUX_BUILD_MPV_PLUGIN=ON` and the mpv client-header
+path. The VLC module opens `.tlv` and `.mmts` recordings directly. The mpv C
+plugin registers `tlv://`; load it with `--script` and open a recording as
+`tlv:///absolute/path/to/recording.tlv`. Both build options default to off.
+The mpv input indexes the recording before playback and regenerates media from
+the beginning when a byte seek requires data outside the current output chunk.
+
 `tlvdemux pipe` remuxes the first matching HEVC video and AAC-LATM audio tracks
 to a non-seekable fragmented MP4 stream on stdout. Diagnostics are written only
 to stderr, so the output can be connected directly to FFmpeg:
@@ -809,6 +820,13 @@ On Unix, `--audio-control-fd FD` accepts native-endian 16-bit audio packet IDs
 over a connected datagram socket. The same ID is returned once the
 requested track is available and has been switched at an audio frame boundary.
 The socket remains owned by the caller.
+On Windows, `--audio-control-handle HANDLE` accepts a 16-bit `0xffff`
+command over an inherited pipe to cycle to the next discovered audio track.
+`--audio-status-handle HANDLE` writes four native-endian 16-bit values:
+the selected packet ID, flags for dual-mono (1), unchanged selection (2),
+command completion (4), selected-track removal (8), and pending-track removal
+(16), followed by the
+one-based track index and count.
 Use `--live` for a live stream to suppress replayed audio and video access units;
 ordinary file conversion preserves the input timeline unchanged.
 

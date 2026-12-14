@@ -10,6 +10,11 @@ include(CMakePackageConfigHelpers)
 
 option(BUILD_SHARED_LIBS "Build libtlvdemux as a shared library" ON)
 option(TLVDEMUX_BUILD_TOOLS "Build tlvdemux command-line tools" ON)
+option(TLVDEMUX_BUILD_VLC_PLUGIN "Build the VLC 3 demux plugin" OFF)
+option(TLVDEMUX_BUILD_MPV_PLUGIN "Build the mpv input plugin" OFF)
+set(TLVDEMUX_VLC_INCLUDE_DIR "" CACHE PATH "VLC 3 plugin SDK include directory")
+set(TLVDEMUX_VLC_CORE_LIBRARY "" CACHE FILEPATH "VLC 3 core library")
+set(TLVDEMUX_MPV_INCLUDE_DIR "" CACHE PATH "mpv client API include directory")
 option(TLVDEMUX_BUILD_WASM_BINDINGS "Build the Emscripten JavaScript/WASM wrapper" ${EMSCRIPTEN})
 option(TLVDEMUX_USE_SYSTEM_LIBARIBTLV
     "Use an installed libaribtlv package instead of the pinned Git revision" OFF)
@@ -93,6 +98,34 @@ target_include_directories(tlvdemux
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+
+if(TLVDEMUX_BUILD_VLC_PLUGIN)
+    add_library(tlvdemux-vlc MODULE plugins/vlc/demux.cpp)
+    target_compile_features(tlvdemux-vlc PRIVATE cxx_std_20)
+    target_include_directories(tlvdemux-vlc PRIVATE
+        ${TLVDEMUX_VLC_INCLUDE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(tlvdemux-vlc PRIVATE
+        __PLUGIN__ MODULE_STRING="tlvdemux")
+    target_link_libraries(tlvdemux-vlc PRIVATE tlvdemux::tlvdemux ${TLVDEMUX_VLC_CORE_LIBRARY})
+    if(APPLE AND NOT TLVDEMUX_VLC_CORE_LIBRARY)
+        target_link_options(tlvdemux-vlc PRIVATE "-undefined" "dynamic_lookup")
+    endif()
+    set_target_properties(tlvdemux-vlc PROPERTIES PREFIX "lib" OUTPUT_NAME "tlvdemux_plugin")
+    if(APPLE)
+        set_target_properties(tlvdemux-vlc PROPERTIES SUFFIX ".dylib")
+    endif()
+    install(TARGETS tlvdemux-vlc LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/vlc/plugins/demux)
+endif()
+
+if(TLVDEMUX_BUILD_MPV_PLUGIN)
+    add_library(tlvdemux-mpv MODULE plugins/mpv/input.cpp)
+    target_compile_features(tlvdemux-mpv PRIVATE cxx_std_20)
+    target_include_directories(tlvdemux-mpv PRIVATE ${TLVDEMUX_MPV_INCLUDE_DIR})
+    target_compile_definitions(tlvdemux-mpv PRIVATE MPV_CPLUGIN_DYNAMIC_SYM)
+    target_link_libraries(tlvdemux-mpv PRIVATE tlvdemux::tlvdemux)
+    set_target_properties(tlvdemux-mpv PROPERTIES PREFIX "" OUTPUT_NAME "tlvdemux-mpv")
+    install(TARGETS tlvdemux-mpv LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/mpv/scripts)
+endif()
 
 if(MSVC)
     target_compile_options(tlvdemux PRIVATE /W4 /permissive-)
