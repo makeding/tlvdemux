@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -56,7 +57,7 @@ Bytes box(const char *name, Bytes body) {
 
 class Producer final : public aribtlv::Sink, public tlvdemux::MseSink {
 public:
-    Producer(const std::string &path, tlvdemux::plugins::RecordingEntry selected)
+    Producer(const std::filesystem::path &path, tlvdemux::plugins::RecordingEntry selected)
         : selected(selected), input(path, std::ios::binary), reader(*this),
           muxer(*this, {0, tlvdemux::MseOutputMode::Multiplexed}) {
         if (!input) throw std::runtime_error("cannot open recording");
@@ -108,7 +109,7 @@ private:
     bool done = false;
 };
 
-tlvdemux::plugins::RecordingEntry recording_entry(const std::string &path) {
+tlvdemux::plugins::RecordingEntry recording_entry(const std::filesystem::path &path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("cannot open recording");
     tlvdemux::plugins::RecordingEntrySelector selector;
@@ -133,7 +134,7 @@ struct RandomAccess {
 
 class Recording final {
 public:
-    explicit Recording(std::string source) : path(std::move(source)), selected(recording_entry(path)) {
+    explicit Recording(std::filesystem::path source) : path(std::move(source)), selected(recording_entry(path)) {
         Producer scan(path, selected);
         std::uint64_t offset = 0;
         std::int64_t duration = 0;
@@ -227,7 +228,7 @@ public:
     }
     std::int64_t length() const { return static_cast<std::int64_t>(size); }
 private:
-    std::string path;
+    std::filesystem::path path;
     tlvdemux::plugins::RecordingEntry selected;
     Bytes init, index, chunk;
     std::unique_ptr<Producer> producer;
@@ -245,7 +246,13 @@ std::int64_t length(void *cookie) { return static_cast<Recording *>(cookie)->len
 void close(void *cookie) { delete static_cast<Recording *>(cookie); }
 int open(void *, char *uri, mpv_stream_cb_info *info) {
     try {
-        info->cookie = new Recording(std::string(uri).substr(sizeof("tlv://") - 1));
+        auto path = std::string(uri).substr(sizeof("tlv://") - 1);
+#ifdef _WIN32
+        if (path.size() >= 3 && path[0] == '/' && path[2] == ':' &&
+            ((path[1] >= 'A' && path[1] <= 'Z') || (path[1] >= 'a' && path[1] <= 'z')))
+            path.erase(0, 1);
+#endif
+        info->cookie = new Recording(std::filesystem::path(std::u8string(path.begin(), path.end())));
         info->read_fn = read;
         info->seek_fn = seek;
         info->size_fn = length;
