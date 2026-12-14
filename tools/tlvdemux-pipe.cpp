@@ -20,6 +20,7 @@
 #endif
 
 #ifdef _WIN32
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -33,18 +34,25 @@ public:
     PipeSink(std::optional<std::uint16_t> video_packet_id,
              std::optional<std::uint16_t> audio_packet_id, const bool video_only,
              const bool sdr_in_hlg, const bool hlg_sdr_prototype, int audio_control_fd,
-             const bool live)
+             const bool live, std::uintptr_t audio_control_handle, std::uintptr_t audio_status_handle)
         : video_packet_id_(video_packet_id), audio_packet_id_(audio_packet_id),
           video_only_(video_only), sdr_in_hlg_(sdr_in_hlg),
-          hlg_sdr_prototype_(hlg_sdr_prototype), audio_control_fd_(audio_control_fd), live_(live),
+          hlg_sdr_prototype_(hlg_sdr_prototype), audio_control_fd_(audio_control_fd), live_(live), audio_control_handle_(audio_control_handle), audio_status_handle_(audio_status_handle),
           remuxer_(*this, {0, video_only ? tlvdemux::MseOutputMode::SeparateTracks
                                         : tlvdemux::MseOutputMode::Multiplexed}) {}
 
     void onService(const aribtlv::ServiceInfo&) override {}
 
     void onTrack(const aribtlv::TrackInfo& track) override {
-        if (track.kind == aribtlv::TrackKind::Audio)
+        bool dual_changed = false, audio_added = false;
+        if (track.kind == aribtlv::TrackKind::Audio) {
+            audio_added = audio_tracks_.count(track.packet_id) == 0;
             audio_tracks_[track.packet_id] = track.track_id;
+            const bool dual = track.audio && (track.audio->component_type & 0x1f) == 2;
+            auto previous = audio_dual_.find(track.packet_id);
+            dual_changed = previous == audio_dual_.end() || previous->second != dual;
+            audio_dual_[track.packet_id] = dual;
+        }
         if (track.kind == aribtlv::TrackKind::Video && !video_track_ &&
             (!video_packet_id_ || track.packet_id == *video_packet_id_)) {
             video_track_ = track.track_id;
@@ -57,6 +65,54 @@ public:
                    (!audio_packet_id_ || track.packet_id == *audio_packet_id_)) {
             audio_track_ = track.track_id;
             remuxer_.selectTrack(aribtlv::TrackKind::Audio, audio_track_);
+            sendAudioStatus(track.packet_id);
+        } else if (track.kind == aribtlv::TrackKind::Audio && audio_track_ == track.track_id && dual_changed) {
+            sendAudioStatus(track.packet_id);
+        } else if (audio_added && audio_track_) {
+            for (const auto& entry : audio_tracks_)
+                if (entry.second == *audio_track_) { sendAudioStatus(entry.first); break; }
+        }
+    }
+
+    void onTrackRemoved(const aribtlv::TrackInfo& track) override {
+        if (track.kind != aribtlv::TrackKind::Audio) return;
+        auto entry = audio_tracks_.find(track.packet_id);
+        if (entry == audio_tracks_.end() || entry->second != track.track_id) return;
+        bool selected = audio_track_ == track.track_id;
+        audio_tracks_.erase(entry);
+        audio_dual_.erase(track.packet_id);
+        if (pending_audio_ == track.packet_id) {
+#ifndef _WIN32
+            const std::uint16_t failure = 0xffff;
+            if (::write(audio_control_fd_, &failure, sizeof(failure)) != sizeof(failure))
+                throw std::runtime_error("cannot report audio removal");
+#else
+            if (audio_status_handle_) {
+                const std::uint16_t status[4] = {0xffff, 16, 0, static_cast<std::uint16_t>(audio_tracks_.size())};
+                DWORD written = 0;
+                if (!WriteFile(reinterpret_cast<HANDLE>(audio_status_handle_), status, sizeof(status), &written, nullptr) || written != sizeof(status))
+                    throw std::runtime_error("cannot report audio removal");
+            }
+#endif
+            pending_audio_.reset();
+        }
+        if (selected) {
+            audio_track_.reset();
+            if (!audio_tracks_.empty()) {
+                const auto next = audio_tracks_.begin();
+                audio_track_ = next->second;
+                remuxer_.selectTrack(aribtlv::TrackKind::Audio, audio_track_);
+#ifndef _WIN32
+                if (audio_control_fd_ >= 0 && ::write(audio_control_fd_, &next->first, sizeof(next->first)) != sizeof(next->first))
+                    throw std::runtime_error("cannot report selected audio");
+#endif
+                sendAudioStatus(next->first, 8);
+            } else {
+                remuxer_.selectTrack(aribtlv::TrackKind::Audio, std::nullopt);
+            }
+        } else if (audio_track_) {
+            for (const auto& remaining : audio_tracks_)
+                if (remaining.second == *audio_track_) { sendAudioStatus(remaining.first); break; }
         }
     }
 
@@ -93,6 +149,7 @@ public:
                 if (::write(audio_control_fd_, &ack, sizeof(ack)) != sizeof(ack))
                     throw std::runtime_error("cannot acknowledge audio switch");
 #endif
+                sendAudioStatus(*pending_audio_, 4);
                 pending_audio_.reset();
             }
         }
@@ -107,6 +164,28 @@ public:
         else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
             throw std::runtime_error("cannot read audio control");
         else if (n > 0) throw std::runtime_error("incomplete audio control command");
+#else
+        if (!audio_control_handle_) return;
+        DWORD available = 0, count = 0;
+        auto handle = reinterpret_cast<HANDLE>(audio_control_handle_);
+        if (!PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr))
+            throw std::runtime_error("cannot inspect audio control pipe");
+        if (available >= sizeof(std::uint16_t)) {
+            std::uint16_t command;
+            if (!ReadFile(handle, &command, sizeof(command), &count, nullptr) || count != sizeof(command))
+                throw std::runtime_error("cannot read audio control pipe");
+            if (command == 0xffff && audio_tracks_.size() > 1) {
+                auto current = audio_tracks_.begin();
+                for (; current != audio_tracks_.end(); ++current)
+                    if (audio_track_ && current->second == *audio_track_) break;
+                if (current == audio_tracks_.end() || ++current == audio_tracks_.end())
+                    current = audio_tracks_.begin();
+                pending_audio_ = current->first;
+            } else if (command == 0xffff && audio_track_) {
+                for (const auto& track : audio_tracks_)
+                    if (track.second == *audio_track_) { sendAudioStatus(track.first, 6); break; }
+            }
+        }
 #endif
     }
 
@@ -138,6 +217,21 @@ public:
     }
 
 private:
+    void sendAudioStatus(std::uint16_t packet, std::uint16_t flags = 0) {
+#ifdef _WIN32
+        if (audio_status_handle_) {
+            std::uint16_t index = 0, count = static_cast<std::uint16_t>(audio_tracks_.size());
+            for (const auto& entry : audio_tracks_) { ++index; if (entry.first == packet) break; }
+            std::uint16_t status[4] = {packet, static_cast<std::uint16_t>((audio_dual_[packet] ? 1 : 0) | flags), index, count};
+            DWORD written = 0;
+            if (!WriteFile(reinterpret_cast<HANDLE>(audio_status_handle_), status, sizeof(status), &written, nullptr) || written != sizeof(status))
+                throw std::runtime_error("cannot write audio status pipe");
+        }
+#else
+        (void)packet;
+        (void)flags;
+#endif
+    }
     struct Identity {
         std::uint64_t track;
         aribtlv::Codec codec;
@@ -164,9 +258,12 @@ private:
     std::optional<std::uint64_t> audio_track_;
     int audio_control_fd_;
     bool live_;
+    std::uintptr_t audio_control_handle_;
+    std::uintptr_t audio_status_handle_;
     std::array<std::optional<Identity>, 512> recent_{};
     std::size_t recent_next_ = 0;
     std::map<std::uint16_t, std::uint64_t> audio_tracks_;
+    std::map<std::uint16_t, bool> audio_dual_;
     std::optional<std::uint16_t> pending_audio_;
     std::optional<std::int64_t> last_audio_pts_;
     bool initialized_ = false;
@@ -196,6 +293,8 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
         bool sdr_in_hlg = false;
         bool hlg_sdr_prototype = false;
         int audio_control_fd = -1;
+        std::uintptr_t audio_control_handle = 0;
+        std::uintptr_t audio_status_handle = 0;
         bool live = false;
         std::string input_path;
         for (int index = 1; index < argc; ++index) {
@@ -222,6 +321,10 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
                 audio_packet_id = packet_id(value("--audio-packet-id"));
             } else if (argument == "--audio-control-fd") {
                 audio_control_fd = std::stoi(value("--audio-control-fd"));
+            } else if (argument == "--audio-control-handle") {
+                audio_control_handle = static_cast<std::uintptr_t>(std::stoull(value("--audio-control-handle")));
+            } else if (argument == "--audio-status-handle") {
+                audio_status_handle = static_cast<std::uintptr_t>(std::stoull(value("--audio-status-handle")));
             } else if (argument == "-h" || argument == "--help") {
                 usage();
                 return 0;
@@ -240,7 +343,7 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
         if (video_only && audio_packet_id) {
             throw std::runtime_error("--audio-packet-id cannot be used with --video-only");
         }
-        if (video_only && audio_control_fd >= 0)
+        if (video_only && (audio_control_fd >= 0 || audio_control_handle))
             throw std::runtime_error("--audio-control-fd cannot be used with --video-only");
 #ifndef _WIN32
         if (audio_control_fd >= 0) {
@@ -273,7 +376,7 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
 #endif
 
         PipeSink sink(video_packet_id, audio_packet_id, video_only, sdr_in_hlg,
-                      hlg_sdr_prototype, audio_control_fd, live);
+                      hlg_sdr_prototype, audio_control_fd, live, audio_control_handle, audio_status_handle);
         aribtlv::Demuxer demuxer(sink);
         demuxer.selectService(service);
 

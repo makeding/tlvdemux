@@ -232,9 +232,10 @@ if(BUILD_TESTING)
         set_tests_properties(tlvdemux-cli-hlg-sdr-lut-output PROPERTIES
             PASS_REGULAR_EXPRESSION "LUT_3D_SIZE 33")
         add_test(NAME tlvdemux-cli-hlg-sdr-prototype-lut-output
-                 COMMAND tlvdemux-cli hlg-sdr-lut --prototype)
-        set_tests_properties(tlvdemux-cli-hlg-sdr-prototype-lut-output PROPERTIES
-            PASS_REGULAR_EXPRESSION "TITLE \"tlvdemux HLG-SDR prototype\"")
+                 COMMAND ${CMAKE_COMMAND}
+                     -DTLVDEMUX_CLI=$<TARGET_FILE:tlvdemux-cli>
+                     -DOUTPUT_FILE=${CMAKE_CURRENT_BINARY_DIR}/prototype-lut-test.cube
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hlg_sdr_prototype_lut_output.cmake)
         add_test(NAME tlvdemux-cli-missing-command COMMAND tlvdemux-cli)
         set_tests_properties(tlvdemux-cli-missing-command PROPERTIES WILL_FAIL TRUE)
         add_test(NAME tlvdemux-cli-unknown-command COMMAND tlvdemux-cli unknown)
