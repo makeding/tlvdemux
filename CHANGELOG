@@ -5,6 +5,13 @@
 > labelled **legacy `tlvdemux` implementation**; this is a historical name,
 > not a separate product line.
 
+## [0.4.0-beta1] - 2026-12-15
+
+- Add VLC and mpv plugins for local recording playback, including matched A/V layer selection.
+- Add live input filtering and expand audio control and status reporting in the pipe tool.
+- Add HLG-to-PQ rendering and HDR/SDR comparison modes.
+- Update the pinned libaribtlv revision and use filesystem paths for recordings.
+
 ## [0.3.8] - 2026-11-26
 
 > Republished under a new version after npm unpublishing; the version bump is

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(tlvdemux VERSION 0.3.8 LANGUAGES CXX)
+project(tlvdemux VERSION 0.4.0 LANGUAGES CXX)
 
-set(TLVDEMUX_RELEASE_VERSION "0.3.8")
+set(TLVDEMUX_RELEASE_VERSION "0.4.0-beta1")
 
 include(CTest)
 include(GNUInstallDirs)
