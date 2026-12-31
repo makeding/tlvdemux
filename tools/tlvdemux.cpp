@@ -16,7 +16,7 @@ void usage(std::ostream& output) {
               "\n"
               "commands:\n"
               "  hlg-sdr-lut  export the current HLG-to-SDR 3D LUT as .cube\n"
-              "  pipe     remux HEVC and AAC-LATM to fragmented MP4 on stdout\n"
+              "  pipe     remux HEVC and AAC-LATM to fragmented MP4 or MPEG-TS on stdout\n"
               "  probe    determine the physical duration of a recording\n"
               "  calcseek calculate recording seek offsets interactively\n"
               "  inspect  list tracks or extract elementary streams\n"

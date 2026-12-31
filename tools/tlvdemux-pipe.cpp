@@ -2,6 +2,9 @@
 #include <tlvdemux/mse_remuxer.hpp>
 
 #include "commands.hpp"
+#include "calcseek_time.hpp"
+#include "mpegts_output.hpp"
+#include "pipe_seek.hpp"
 
 #include <array>
 #include <cerrno>
@@ -9,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -27,7 +31,7 @@
 
 namespace {
 
-class ConsumerClosed final : public std::exception {};
+using tlvdemux::tools::ConsumerClosed;
 
 class PipeSink final : public aribtlv::Sink, public tlvdemux::MseSink {
 public:
@@ -41,9 +45,26 @@ public:
           remuxer_(*this, {0, video_only ? tlvdemux::MseOutputMode::SeparateTracks
                                         : tlvdemux::MseOutputMode::Multiplexed}) {}
 
+    void enableTransportStream(std::uint64_t first_offset, bool primary_layer_only) {
+        ts_.emplace();
+        first_offset_ = first_offset;
+        primary_layer_only_ = primary_layer_only;
+    }
+
     void onService(const aribtlv::ServiceInfo&) override {}
 
     void onTrack(const aribtlv::TrackInfo& track) override {
+        if (ts_) {
+            if (primary_layer_only_ && aribtlv::assetSelectionLevel(track).value_or(0) > 0) {
+                onTrackRemoved(track);
+                return;
+            }
+            if (track.kind == aribtlv::TrackKind::Video && !video_track_ &&
+                (!video_packet_id_ || track.packet_id == *video_packet_id_)) video_track_ = track.track_id;
+            if (!video_only_ && (!audio_packet_id_ || track.packet_id == *audio_packet_id_))
+                ts_->track(track, false);
+            return;
+        }
         bool dual_changed = false, audio_added = false;
         if (track.kind == aribtlv::TrackKind::Audio) {
             audio_added = audio_tracks_.count(track.packet_id) == 0;
@@ -75,6 +96,11 @@ public:
     }
 
     void onTrackRemoved(const aribtlv::TrackInfo& track) override {
+        if (ts_) {
+            ts_->track(track, true);
+            if (track.track_id == video_track_) video_track_.reset();
+            return;
+        }
         if (track.kind != aribtlv::TrackKind::Audio) return;
         auto entry = audio_tracks_.find(track.packet_id);
         if (entry == audio_tracks_.end() || entry->second != track.track_id) return;
@@ -132,6 +158,11 @@ public:
                     prior->timescale == id.timescale && prior->size == id.size &&
                     prior->sample == id.sample) return;
             recent_[recent_next_++ % recent_.size()] = id;
+        }
+        if (ts_) {
+            if (unit.input_offset >= first_offset_ &&
+                (unit.track_id == video_track_ || unit.codec == aribtlv::Codec::AacLatm)) ts_->push(unit);
+            return;
         }
         remuxer_.push(unit);
         if (unit.codec == aribtlv::Codec::AacLatm && unit.pts.timescale &&
@@ -191,6 +222,7 @@ public:
 
     void onError(const aribtlv::Error& error) override {
         if (!error.recoverable) throw std::runtime_error(error.message);
+        if (ts_) return;
         std::cerr << "recoverable error at " << error.input_offset << ": "
                   << error.message << '\n';
     }
@@ -205,6 +237,11 @@ public:
     }
 
     void flush() {
+        if (ts_) {
+            if (!ts_->started()) throw std::runtime_error("no decodable HEVC random access point");
+            std::cout.flush();
+            return;
+        }
         remuxer_.flush();
         if (!video_track_) throw std::runtime_error("no matching video track was discovered");
         if (!video_only_ && !audio_track_) {
@@ -267,6 +304,9 @@ private:
     std::optional<std::uint16_t> pending_audio_;
     std::optional<std::int64_t> last_audio_pts_;
     bool initialized_ = false;
+    std::optional<tlvdemux::tools::MpegTsOutput> ts_;
+    bool primary_layer_only_ = false;
+    std::uint64_t first_offset_ = 0;
     tlvdemux::MseRemuxer remuxer_;
 };
 
@@ -277,7 +317,7 @@ std::uint16_t packet_id(const std::string& value) {
 }
 
 void usage() {
-    std::cerr << "usage: tlvdemux pipe [--video-only] [--sdr-in-hlg]"
+    std::cerr << "usage: tlvdemux pipe [--mpegts [--primary-layer-only] [--seek SECONDS]] [--video-only] [--sdr-in-hlg]"
                  " [--hlg-sdr-prototype] [--service ID]"
                  " [--video-packet-id ID] [--audio-packet-id ID] [--audio-control-fd FD] [--live] INPUT|-\n";
 }
@@ -296,6 +336,9 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
         std::uintptr_t audio_control_handle = 0;
         std::uintptr_t audio_status_handle = 0;
         bool live = false;
+        bool mpegts = false;
+        bool primary_layer_only = false;
+        std::optional<double> seek;
         std::string input_path;
         for (int index = 1; index < argc; ++index) {
             const std::string argument = argv[index];
@@ -305,7 +348,14 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
                 }
                 return argv[index];
             };
-            if (argument == "--video-only") {
+            if (argument == "--mpegts") {
+                mpegts = true;
+            } else if (argument == "--primary-layer-only") {
+                primary_layer_only = true;
+            } else if (argument == "--seek") {
+                seek = tlvdemux::tools::parse_calcseek_time(value("--seek"));
+                if (!seek) throw std::runtime_error("invalid --seek time");
+            } else if (argument == "--video-only") {
                 video_only = true;
             } else if (argument == "--live") {
                 live = true;
@@ -340,6 +390,13 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
             usage();
             return 2;
         }
+        if (primary_layer_only && !mpegts)
+            throw std::runtime_error("--primary-layer-only requires --mpegts");
+        if (seek && (!mpegts || live || input_path == "-"))
+            throw std::runtime_error("--seek requires --mpegts and a recorded file");
+        if (mpegts && (sdr_in_hlg || hlg_sdr_prototype || audio_control_fd >= 0 ||
+                       audio_control_handle || audio_status_handle))
+            throw std::runtime_error("MPEG-TS output does not support MP4 colour or audio controls");
         if (video_only && audio_packet_id) {
             throw std::runtime_error("--audio-packet-id cannot be used with --video-only");
         }
@@ -386,6 +443,18 @@ int tlvdemux_cli::run_pipe(int argc, char** argv) {
             file.open(input_path, std::ios::binary);
             if (!file) throw std::runtime_error("cannot open input: " + input_path);
             input = &file;
+        }
+        if (mpegts) {
+            tlvdemux::tools::PipeLanding landing{};
+            if (seek) {
+                landing = tlvdemux::tools::PipeSeek(file, service, video_packet_id, primary_layer_only).locate(*seek);
+                file.clear();
+                file.seekg(static_cast<std::streamoff>(landing.restart));
+                if (!file) throw std::runtime_error("cannot seek to signalling checkpoint");
+                demuxer.reposition({landing.restart, false});
+                std::cerr << "start=" << std::fixed << std::setprecision(6) << landing.seconds << std::endl;
+            }
+            sink.enableTransportStream(landing.offset, primary_layer_only);
         }
 
         std::array<std::uint8_t, 64 * 1024> buffer{};

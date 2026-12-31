@@ -786,6 +786,17 @@ cannot grow memory without limit.
 
 ## Pipe into FFmpeg
 
+For a standard FFmpeg input with primary and secondary audio, use
+`tlvdemux pipe --mpegts [--live] INPUT|-`. This emits one HEVC video and the
+service's AAC-LATM tracks as MPEG-TS. No FFmpeg library is linked into the CLI.
+Use `--primary-layer-only` with `--mpegts` to exclude rainfall-layer duplicates
+when selecting main and secondary audio by stream index. The original B62
+subtitles and data services remain in the TLV source, not the A/V pipe.
+For local files, `--mpegts --seek SECONDS` locates a preceding random access
+point by probing the recording timeline. Before writing TS, it prints
+`start=SECONDS` on stderr, relative to the first video presentation time.
+Trim the remaining interval after input in the consumer; stdin is not seekable.
+
 ### Player plugins for recorded files
 
 Optional VLC 3 and mpv plugins let the player seek within local recordings.
