@@ -72,7 +72,13 @@ user-facing tools as subcommands:
 tlvdemux --help
 tlvdemux probe recording.mmts
 tlvdemux inspect --list recording.mmts
+tlvdemux pcap recording.mmts output.pcap
 ```
+
+`pcap` exports IPv4/IPv6 packets to a raw-IP pcap for Wireshark. Compressed
+IPv6/UDP packets are reconstructed from their latest 0x60 context; packets
+before that context and non-IP TLV packets are not included. Packet timestamps
+are zero because the recording does not provide capture timestamps.
 
 This unified executable replaces the previously installed `tlvdemux-pipe`,
 `tlvdemux-probe`, `tlvdemux-inspect`, `tlvdemux-extract`, and `tlvanalyze`

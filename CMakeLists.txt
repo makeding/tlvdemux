@@ -178,6 +178,7 @@ if(TLVDEMUX_BUILD_TOOLS)
         tools/tlvdemux.cpp
         tools/tlvdemux-hlg-sdr-lut.cpp
         tools/tlvdemux-inspect.cpp
+        tools/tlvdemux-pcap.cpp
         tools/tlvdemux-extract.cpp
         tools/tlvdemux-probe.cpp
         tools/tlvdemux-calcseek.cpp

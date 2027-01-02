@@ -20,6 +20,7 @@ void usage(std::ostream& output) {
               "  probe    determine the physical duration of a recording\n"
               "  calcseek calculate recording seek offsets interactively\n"
               "  inspect  list tracks or extract elementary streams\n"
+              "  pcap     export IP packets for Wireshark\n"
               "  extract  extract ARIB-HTML5 application resources\n"
               "  analyze  analyze ARIB-HTML5 application resources\n"
               "\n"
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
     if (command == "probe") return tlvdemux_cli::run_probe(argc - 1, argv + 1);
     if (command == "calcseek") return tlvdemux_cli::run_calcseek(argc - 1, argv + 1);
     if (command == "inspect") return tlvdemux_cli::run_inspect(argc - 1, argv + 1);
+    if (command == "pcap") return tlvdemux_cli::run_pcap(argc - 1, argv + 1);
     if (command == "extract") return tlvdemux_cli::run_extract(argc - 1, argv + 1);
     if (command == "analyze") return tlvdemux_cli::run_analyze(argc - 1, argv + 1);
 
